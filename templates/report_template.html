@@ -1,18 +1,52 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>BLIP Diagnostic Report</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BLIP Network Report</title>
+  <style>
+    :root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; }
+    body { margin: 2rem auto; max-width: 1100px; color: #172033; background: #f5f7fb; }
+    main, section { background: white; border-radius: 10px; padding: 1.25rem 1.5rem; margin-bottom: 1rem; box-shadow: 0 2px 8px #17203318; }
+    h1 { margin-top: 0; color: #143d59; } h2 { color: #216869; }
+    table { width: 100%; border-collapse: collapse; } th, td { padding: .6rem; border-bottom: 1px solid #e3e7ef; text-align: left; }
+    th { background: #edf2f7; } .Healthy { color: #18794e; font-weight: 600; }
+    .Slow { color: #a16207; font-weight: 600; } .Unreachable { color: #b91c1c; font-weight: 600; }
+    li { margin: .45rem 0; }
+  </style>
+</head>
 <body>
-  <h1>BLIP Diagnostic Report</h1>
-  <table>
-    <tr><th>IP address</th><th>MAC address</th><th>Hostname</th><th>Latency (ms)</th></tr>
-    {% for device in devices %}
-    <tr>
-      <td>{{ device.ip_address }}</td>
-      <td>{{ device.mac_address }}</td>
-      <td>{{ device.hostname }}</td>
-      <td>{{ device.latency_ms }}</td>
-    </tr>
-    {% endfor %}
-  </table>
+  <main>
+    <h1>BLIP Network Monitoring Report</h1>
+    <p>Generated: {{ generated_at }}</p>
+    <p><strong>Subnet:</strong> {{ network_info.subnet|default(scan_metadata.subnet, true)|default("Unknown", true) }}
+      · <strong>Local IP:</strong> {{ network_info.ip_address|default("Unknown", true) }}
+      · <strong>Duration:</strong> {{ scan_metadata.duration_sec|default("—", true) }} sec</p>
+  </main>
+  <section>
+    <h2>Performance Summary</h2>
+    <p>Average latency: {{ ping_results.average_latency_ms|default("—", true) }} ms ·
+      Average packet loss: {{ ping_results.average_packet_loss|default("—", true) }}%</p>
+  </section>
+  <section>
+    <h2>Devices</h2>
+    <table>
+      <tr><th>Hostname</th><th>IP</th><th>MAC</th><th>Avg (ms)</th><th>Max (ms)</th><th>Loss</th><th>Status</th><th>Open ports</th></tr>
+      {% for device in devices %}
+      <tr>
+        <td>{{ device.hostname|default("Unknown", true) }}</td><td>{{ device.ip_address }}</td>
+        <td>{{ device.mac_address|default("Unknown", true) }}</td>
+        <td>{{ device.avg_latency_ms|default(device.latency_ms, true)|default("—", true) }}</td>
+        <td>{{ device.max_latency_ms|default("—", true) }}</td><td>{{ device.packet_loss_pct|default(device.packet_loss, true)|default(0, true) }}%</td>
+        <td class="{{ device.status|default('Unreachable') }}">{{ device.status|default("Unknown") }}</td>
+        <td>{{ device.open_ports|default([], true)|join(", ") or "None" }}</td>
+      </tr>
+      {% else %}<tr><td colspan="8">No devices were discovered.</td></tr>{% endfor %}
+    </table>
+  </section>
+  <section>
+    <h2>Security Recommendations</h2>
+    <ul>{% for recommendation in recommendations %}<li>{{ recommendation }}</li>{% else %}<li>No recommendations.</li>{% endfor %}</ul>
+  </section>
 </body>
 </html>

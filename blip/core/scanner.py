@@ -1,10 +1,12 @@
-"""Network discovery helpers used by the BLIP dashboard."""
+"""Local-network detection, discovery, ping, and port-scanning helpers."""
 
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Optional
@@ -14,82 +16,189 @@ try:
 except ImportError:  # pragma: no cover - requirements install psutil
     psutil = None
 
+try:
+    from icmplib import ping as icmp_ping
+except ImportError:  # pragma: no cover - requirements install icmplib
+    icmp_ping = None
+
 
 @dataclass(frozen=True)
 class NetworkInfo:
-    """Basic information about the host's active network."""
+    """Basic information about the active IPv4 interface."""
 
     ip_address: str
     subnet: str
     interface: str = "unknown"
+    subnet_mask: str = "255.255.255.0"
+
+    @property
+    def network(self) -> ipaddress.IPv4Network:
+        return ipaddress.ip_network(self.subnet)
+
+
+def _is_private_network(network: ipaddress.IPv4Network) -> bool:
+    return network.is_private and not network.is_loopback and not network.is_link_local
+
+
+def validate_scan_network(network: str) -> ipaddress.IPv4Network:
+    """Validate that a requested scan is an IPv4 private/local subnet."""
+    try:
+        parsed = ipaddress.ip_network(network, strict=False)
+    except ValueError as exc:
+        raise ValueError(f"Invalid IPv4 network: {network}") from exc
+    if not isinstance(parsed, ipaddress.IPv4Network) or not _is_private_network(parsed):
+        raise ValueError("BLIP scans are restricted to private IPv4 subnets.")
+    return parsed
 
 
 def get_local_network_info() -> NetworkInfo:
-    """Return the host IP and a best-effort local subnet."""
-    ip_address = "127.0.0.1"
+    """Detect the active IPv4 address, netmask, interface, and CIDR network."""
+    detected_ip = ""
     interface = "unknown"
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(("8.8.8.8", 80))
-            ip_address = sock.getsockname()[0]
-    except OSError:
-        ip_address = socket.gethostbyname(socket.gethostname())
-
-    prefix_length = 24
+    subnet_mask = "255.255.255.0"
     if psutil is not None:
         for name, addresses in psutil.net_if_addrs().items():
             for address in addresses:
-                if address.family == socket.AF_INET and address.address == ip_address:
-                    interface = name
-                    if address.netmask:
-                        prefix_length = ipaddress.IPv4Network(
-                            f"0.0.0.0/{address.netmask}"
-                        ).prefixlen
-    network = ipaddress.ip_network(f"{ip_address}/{prefix_length}", strict=False)
-    return NetworkInfo(ip_address, str(network), interface)
+                if address.family != socket.AF_INET or address.address.startswith("127."):
+                    continue
+                detected_ip = address.address
+                interface = name
+                subnet_mask = address.netmask or subnet_mask
+                break
+            if detected_ip:
+                break
+    if not detected_ip:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(("8.8.8.8", 80))
+                detected_ip = sock.getsockname()[0]
+        except OSError:
+            try:
+                detected_ip = socket.gethostbyname(socket.gethostname())
+            except OSError:
+                detected_ip = "127.0.0.1"
+    network = ipaddress.ip_network(f"{detected_ip}/{subnet_mask}", strict=False)
+    return NetworkInfo(detected_ip, str(network), interface, subnet_mask)
 
 
-def ping_host(ip_address: str, timeout: int = 1) -> Optional[float]:
-    """Ping an IPv4 address and return latency in milliseconds if successful."""
-    command = ["ping", "-n", "1", "-w", str(timeout * 1000), ip_address]
+def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
+    command = ["ping", "-n", "1", "-w", str(max(1, int(timeout * 1000))), ip_address]
+    started = time.perf_counter()
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-    except OSError:
+        result = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=timeout + 1
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    # TODO: Parse the platform-specific ping output for the exact latency.
-    return 0.0
+    match = re.search(r"time[=<]\s*(\d+(?:\.\d+)?)\s*ms", result.stdout, re.IGNORECASE)
+    return float(match.group(1)) if match else (time.perf_counter() - started) * 1000
+
+
+def ping_host(ip_address: str, timeout: float = 1.0) -> Optional[float]:
+    """Ping one IPv4 host and return latency in milliseconds, if reachable."""
+    try:
+        ipaddress.ip_address(ip_address)
+    except ValueError:
+        return None
+    if icmp_ping is not None:
+        try:
+            result = icmp_ping(ip_address, count=1, timeout=timeout, privileged=False)
+            return float(result.avg_rtt) if result.is_alive else None
+        except (OSError, PermissionError, RuntimeError):
+            pass
+    return _ping_with_subprocess(ip_address, timeout)
+
+
+def ping_metrics(ip_address: str, count: int = 4, timeout: float = 1.0) -> dict[str, object]:
+    """Return structured latency and packet-loss metrics for one host."""
+    count = max(1, min(int(count), 20))
+    samples = [ping_host(ip_address, timeout) for _ in range(count)]
+    successful = [sample for sample in samples if sample is not None]
+    loss = ((count - len(successful)) / count) * 100
+    return {
+        "ip_address": ip_address,
+        "avg_latency_ms": round(sum(successful) / len(successful), 2) if successful else None,
+        "max_latency_ms": round(max(successful), 2) if successful else None,
+        "packet_loss_pct": round(loss, 2),
+        "status": "Unreachable" if not successful else "Healthy",
+    }
 
 
 def arp_lookup() -> dict[str, str]:
-    """Return IPv4-to-MAC mappings from the system ARP table."""
+    """Parse Windows ``arp -a`` output into IPv4-to-MAC mappings."""
     try:
         output = subprocess.run(
-            ["arp", "-a"], capture_output=True, text=True, check=False
+            ["arp", "-a"], capture_output=True, text=True, check=False, timeout=5
         ).stdout
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return {}
-    # TODO: Parse Windows and Unix ARP formats into a consistent mapping.
-    return {line.strip(): "" for line in output.splitlines() if line.strip()}
+    mapping: dict[str, str] = {}
+    pattern = re.compile(
+        r"(?P<ip>\d{1,3}(?:\.\d{1,3}){3})\s+"
+        r"(?P<mac>[0-9a-f]{2}(?:[-:][0-9a-f]{2}){5})",
+        re.IGNORECASE,
+    )
+    for match in pattern.finditer(output):
+        mapping[match.group("ip")] = match.group("mac").replace("-", ":").lower()
+    return mapping
 
 
-def discover_devices(network: str, max_workers: int = 32) -> list[dict[str, object]]:
-    """Ping hosts in a network concurrently and return responding devices."""
-    addresses = [str(address) for address in ipaddress.ip_network(network).hosts()]
+def _hostname(ip_address: str) -> str:
+    try:
+        return socket.gethostbyaddr(ip_address)[0]
+    except (OSError, socket.herror, socket.gaierror):
+        return "Unknown"
+
+
+def discover_devices(network: str, max_workers: int = 64) -> list[dict[str, object]]:
+    """Discover responding hosts on a private subnet with metrics and identities."""
+    parsed = validate_scan_network(network)
+    addresses = [str(address) for address in parsed.hosts()]
+    arp = arp_lookup()
     devices: list[dict[str, object]] = []
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(ping_host, address): address for address in addresses}
+    workers = min(max(1, max_workers), max(1, len(addresses)))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {executor.submit(ping_metrics, address, 1, 1.0): address for address in addresses}
         for future in as_completed(futures):
+            metrics = future.result()
+            if metrics["packet_loss_pct"] == 100:
+                continue
             address = futures[future]
-            latency = future.result()
-            if latency is not None:
-                devices.append(
-                    {
-                        "ip_address": address,
-                        "mac_address": arp_lookup().get(address, ""),
-                        "hostname": socket.getfqdn(address),
-                        "latency_ms": latency,
-                    }
-                )
-    return devices
+            metrics.update(
+                {
+                    "ip_address": address,
+                    "mac_address": arp.get(address, "Unknown"),
+                    "hostname": _hostname(address),
+                    "latency_ms": metrics["avg_latency_ms"],
+                    "packet_loss": metrics["packet_loss_pct"],
+                }
+            )
+            devices.append(metrics)
+    return sorted(devices, key=lambda device: str(device["ip_address"]))
+
+
+def scan_ports(
+    ip_address: str,
+    ports: list[int] | None = None,
+    timeout: float = 0.5,
+    max_workers: int = 16,
+) -> list[int]:
+    """Return common TCP ports accepting connections on a private host."""
+    try:
+        address = ipaddress.ip_address(ip_address)
+    except ValueError as exc:
+        raise ValueError(f"Invalid IP address: {ip_address}") from exc
+    if not isinstance(address, ipaddress.IPv4Address) or not address.is_private:
+        raise ValueError("Port scans are restricted to private IPv4 hosts.")
+    selected_ports = ports or [21, 22, 23, 53, 80, 135, 139, 443, 445, 3389, 8080]
+
+    def check(port: int) -> int | None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            return port if sock.connect_ex((ip_address, port)) == 0 else None
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(selected_ports))) as executor:
+        found = [result for result in executor.map(check, selected_ports) if result is not None]
+    return sorted(found)
