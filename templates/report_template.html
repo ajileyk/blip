@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BLIP Diagnostic Report</title></head>
+<body>
+  <h1>BLIP Diagnostic Report</h1>
+  <table>
+    <tr><th>IP address</th><th>MAC address</th><th>Hostname</th><th>Latency (ms)</th></tr>
+    {% for device in devices %}
+    <tr>
+      <td>{{ device.ip_address }}</td>
+      <td>{{ device.mac_address }}</td>
+      <td>{{ device.hostname }}</td>
+      <td>{{ device.latency_ms }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</body>
+</html>
