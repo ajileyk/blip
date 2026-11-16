@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.db
+*.sqlite
+*.sqlite3
+blip_report.html
+blip_report.pdf
+reports/
+.pytest_cache/
