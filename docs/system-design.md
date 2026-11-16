@@ -8,16 +8,16 @@ through Python APIs. No scan target leaves the private/local subnet boundary.
 
 ```mermaid
 flowchart TB
-    User[Network administrator]
-    UI[Tkinter/ttk desktop UI<br/>Dashboard · Devices · Ping · Reports · Security]
-    Workers[Background workers<br/>threading + ThreadPoolExecutor]
-    Core[Core services]
-    Scanner[Scanner<br/>psutil · socket · ipaddress<br/>icmplib · arp -a · TCP connect]
-    Analyzer[Analyzer<br/>metrics · status classification<br/>security recommendations]
-    DB[(SQLite<br/>blip_history.db)]
-    Report[Reporting<br/>Jinja2 HTML · optional fpdf2 PDF]
-    Local[Private local network<br/>ICMP hosts · ARP table · reverse DNS]
-    Files[Exported reports]
+    User["Network administrator"]
+    UI["Tkinter/ttk desktop UI<br/>Dashboard - Devices - Ping - Reports - Security"]
+    Workers["Background workers<br/>threading + ThreadPoolExecutor"]
+    Core["Core services"]
+    Scanner["Scanner<br/>psutil - socket - ipaddress<br/>icmplib - arp -a - TCP connect"]
+    Analyzer["Analyzer<br/>metrics - status classification<br/>security recommendations"]
+    DB[("SQLite<br/>blip_history.db")]
+    Report["Reporting<br/>Jinja2 HTML - optional fpdf2 PDF"]
+    Local["Private local network<br/>ICMP hosts - ARP table - reverse DNS"]
+    Files["Exported reports"]
 
     User --> UI
     UI --> Workers
@@ -56,10 +56,10 @@ the UI through `root.after()`, which keeps widget updates on the main thread.
 ```mermaid
 sequenceDiagram
     actor User
-    participant UI as Tkinter UI
-    participant Worker as Background worker
+    participant UI as Tkinter_UI
+    participant Worker as Background_Worker
     participant Scanner
-    participant Network as Private subnet
+    participant Network as Private_Subnet
     participant Analyzer
     participant DB as SQLite
 
@@ -89,17 +89,18 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    BLIP[BLIP application]
-    Validate{Private IPv4<br/>network/host?}
-    Router[Local router]
-    Devices[Local devices]
-    Public[Public Internet]
+    BLIP["BLIP application"]
+    Validate{"Private IPv4<br/>network or host?"}
+    Router["Local router"]
+    Devices["Local devices"]
+    Public["Public Internet"]
+    Reject["Reject with structured error"]
 
     BLIP --> Validate
     Validate -- Yes --> Router
     Router --> Devices
-    Validate -- No --> Reject[Reject with structured error]
-    BLIP -. No outbound scan .-> Public
+    Validate -- No --> Reject
+    BLIP -.-> Public
 ```
 
 `validate_scan_network()` accepts only private IPv4 networks. `scan_ports()`
