@@ -46,6 +46,22 @@ def _is_private_network(network: ipaddress.IPv4Network) -> bool:
     return network.is_private and not network.is_loopback and not network.is_link_local
 
 
+def _private_ipv4_address(address: str) -> ipaddress.IPv4Address | None:
+    """Return a usable private IPv4 address, rejecting loopback and link-local."""
+    try:
+        candidate = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if (
+        isinstance(candidate, ipaddress.IPv4Address)
+        and candidate.is_private
+        and not candidate.is_loopback
+        and not candidate.is_link_local
+    ):
+        return candidate
+    return None
+
+
 def validate_scan_network(network: str) -> ipaddress.IPv4Network:
     """Validate that a requested scan is an IPv4 private/local subnet."""
     try:
@@ -59,44 +75,83 @@ def validate_scan_network(network: str) -> ipaddress.IPv4Network:
 
 def get_local_network_info() -> NetworkInfo:
     """Detect the active IPv4 address, netmask, interface, and CIDR network."""
+
+    def route_local_ip(destination: str) -> str | None:
+        """Resolve the private source address selected by an OS route."""
+        try:
+            # A UDP connect selects the OS route without sending a packet.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((destination, 80))
+                address = sock.getsockname()[0]
+        except OSError:
+            return None
+        candidate = _private_ipv4_address(address)
+        return str(candidate) if candidate is not None else None
+
+    route_ip = route_local_ip("1.1.1.1")
+    if route_ip is None:
+        from .troubleshooter import get_default_gateway
+
+        gateway = get_default_gateway()
+        if gateway is not None:
+            route_ip = route_local_ip(gateway)
+
     detected_ip = ""
     interface = "unknown"
     subnet_mask = "255.255.255.0"
     if psutil is not None:
+        interface_stats = psutil.net_if_stats()
+        candidates: list[tuple[bool, bool, str, str, str]] = []
+        virtual_keywords = (
+            "radmin",
+            "vpn",
+            "virtual",
+            "hamachi",
+            "tailscale",
+            "zerotier",
+            "wireguard",
+            "openvpn",
+            "vethernet",
+            "hyper-v",
+            "wsl",
+            "vmware",
+            "virtualbox",
+            "docker",
+            "bluetooth",
+            "loopback",
+        )
         for name, addresses in psutil.net_if_addrs().items():
-            interface_is_up = psutil.net_if_stats().get(name)
-            if interface_is_up is not None and not interface_is_up.isup:
+            interface_status = interface_stats.get(name)
+            if interface_status is None or not interface_status.isup:
                 continue
             for address in addresses:
                 if address.family != socket.AF_INET:
                     continue
-                try:
-                    candidate = ipaddress.ip_address(address.address)
-                except ValueError:
+                candidate = _private_ipv4_address(address.address)
+                if candidate is None:
                     continue
-                if (
-                    not isinstance(candidate, ipaddress.IPv4Address)
-                    or candidate.is_loopback
-                    or candidate.is_link_local
-                    or candidate.is_unspecified
-                ):
-                    continue
-                detected_ip = address.address
-                interface = name
-                subnet_mask = address.netmask or subnet_mask
-                break
-            if detected_ip:
-                break
+                is_virtual = any(keyword in name.casefold() for keyword in virtual_keywords)
+                candidates.append(
+                    (
+                        is_virtual,
+                        str(candidate) != route_ip,
+                        name,
+                        str(candidate),
+                        address.netmask or subnet_mask,
+                    )
+                )
+        if candidates:
+            _, _, interface, detected_ip, subnet_mask = min(candidates)
     if not detected_ip:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.connect(("8.8.8.8", 80))
-                detected_ip = sock.getsockname()[0]
-        except OSError:
+        detected_ip = route_ip or ""
+        if not detected_ip:
             try:
-                detected_ip = socket.gethostbyname(socket.gethostname())
+                candidate = _private_ipv4_address(socket.gethostbyname(socket.gethostname()))
+                detected_ip = str(candidate) if candidate is not None else ""
             except OSError:
-                detected_ip = "127.0.0.1"
+                detected_ip = ""
+        if not detected_ip:
+            detected_ip = "127.0.0.1"
     network = ipaddress.ip_network(f"{detected_ip}/{subnet_mask}", strict=False)
     return NetworkInfo(detected_ip, str(network), interface, subnet_mask)
 

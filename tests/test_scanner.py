@@ -1,3 +1,4 @@
+import socket
 import threading
 from types import SimpleNamespace
 
@@ -6,6 +7,126 @@ import pytest
 from blip.core import scanner
 from blip.core.oui_lookup import lookup_vendor
 from blip.core.scanner import discover_devices, validate_scan_network
+
+
+def _ipv4_address(address: str, netmask: str = "255.255.255.0") -> SimpleNamespace:
+    return SimpleNamespace(family=socket.AF_INET, address=address, netmask=netmask)
+
+
+def _mock_local_interfaces(
+    monkeypatch,
+    addresses: dict[str, list[SimpleNamespace]],
+    stats: dict[str, SimpleNamespace],
+    route_ip: str,
+) -> list[tuple[str, int]]:
+    connections: list[tuple[str, int]] = []
+
+    class RouteSocket:
+        def __enter__(self) -> "RouteSocket":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def connect(self, destination: tuple[str, int]) -> None:
+            connections.append(destination)
+
+        def getsockname(self) -> tuple[str, int]:
+            return route_ip, 0
+
+    monkeypatch.setattr(scanner.psutil, "net_if_addrs", lambda: addresses)
+    monkeypatch.setattr(scanner.psutil, "net_if_stats", lambda: stats)
+    monkeypatch.setattr(scanner.socket, "socket", lambda *_args: RouteSocket())
+    return connections
+
+
+def test_local_network_info_prefers_wifi_over_radmin_vpn(monkeypatch) -> None:
+    addresses = {
+        "Radmin VPN": [_ipv4_address("26.9.36.136", "255.0.0.0")],
+        "Wi-Fi": [_ipv4_address("192.168.1.15")],
+    }
+    stats = {
+        "Radmin VPN": SimpleNamespace(isup=True),
+        "Wi-Fi": SimpleNamespace(isup=True),
+    }
+
+    connections = _mock_local_interfaces(
+        monkeypatch, addresses, stats, "192.168.1.15"
+    )
+
+    info = scanner.get_local_network_info()
+
+    assert info.ip_address == "192.168.1.15"
+    assert info.interface == "Wi-Fi"
+    assert info.subnet == "192.168.1.0/24"
+    assert connections == [("1.1.1.1", 80)]
+
+
+def test_local_network_info_deprioritizes_private_vpn_interface(monkeypatch) -> None:
+    addresses = {
+        "Radmin VPN": [_ipv4_address("10.26.9.136")],
+        "Wi-Fi": [_ipv4_address("192.168.1.15")],
+    }
+    stats = {
+        "Radmin VPN": SimpleNamespace(isup=True),
+        "Wi-Fi": SimpleNamespace(isup=True),
+    }
+    _mock_local_interfaces(monkeypatch, addresses, stats, "10.26.9.136")
+
+    info = scanner.get_local_network_info()
+
+    assert info.ip_address == "192.168.1.15"
+    assert info.interface == "Wi-Fi"
+
+
+def test_local_network_info_ignores_down_interface(monkeypatch) -> None:
+    addresses = {
+        "Wi-Fi": [_ipv4_address("192.168.1.15")],
+        "Ethernet": [_ipv4_address("192.168.1.20")],
+    }
+    stats = {
+        "Wi-Fi": SimpleNamespace(isup=False),
+        "Ethernet": SimpleNamespace(isup=True),
+    }
+    _mock_local_interfaces(monkeypatch, addresses, stats, "192.168.1.15")
+
+    info = scanner.get_local_network_info()
+
+    assert info.ip_address == "192.168.1.20"
+    assert info.interface == "Ethernet"
+
+
+def test_local_network_info_uses_gateway_when_route_probe_fails(monkeypatch) -> None:
+    addresses = {"Wi-Fi": [_ipv4_address("192.168.1.15")]}
+    stats = {"Wi-Fi": SimpleNamespace(isup=True)}
+    connections: list[tuple[str, int]] = []
+
+    class RouteSocket:
+        def __enter__(self) -> "RouteSocket":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def connect(self, destination: tuple[str, int]) -> None:
+            connections.append(destination)
+            if destination[0] == "1.1.1.1":
+                raise OSError("route probe unavailable")
+
+        def getsockname(self) -> tuple[str, int]:
+            return "192.168.1.15", 0
+
+    from blip.core import troubleshooter
+
+    monkeypatch.setattr(scanner.psutil, "net_if_addrs", lambda: addresses)
+    monkeypatch.setattr(scanner.psutil, "net_if_stats", lambda: stats)
+    monkeypatch.setattr(scanner.socket, "socket", lambda *_args: RouteSocket())
+    monkeypatch.setattr(troubleshooter, "get_default_gateway", lambda: "192.168.1.1")
+
+    info = scanner.get_local_network_info()
+
+    assert info.ip_address == "192.168.1.15"
+    assert connections == [("1.1.1.1", 80), ("192.168.1.1", 80)]
 
 
 def test_private_subnet_is_valid() -> None:
