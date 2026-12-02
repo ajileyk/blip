@@ -138,6 +138,34 @@ def test_public_subnet_is_rejected() -> None:
         validate_scan_network("8.8.8.0/24")
 
 
+def test_ping_host_falls_back_to_windows_ping_after_permission_error(monkeypatch) -> None:
+    calls = []
+
+    def icmp_ping(*_args, **_kwargs):
+        raise PermissionError("ICMP requires permission")
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace(
+            returncode=0,
+            stdout="Reply from 192.168.1.4: bytes=32 time=12.5ms TTL=128",
+        )
+
+    monkeypatch.setattr(scanner, "icmp_ping", icmp_ping)
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+
+    assert scanner.ping_host("192.168.1.4", timeout=0.25) == 12.5
+    assert calls[0][0] == ["ping", "-n", "1", "-w", "250", "192.168.1.4"]
+    assert calls[0][1]["creationflags"] == getattr(
+        scanner.subprocess, "CREATE_NO_WINDOW", 0
+    )
+
+
+def test_scan_ports_rejects_public_ip() -> None:
+    with pytest.raises(ValueError, match="private IPv4"):
+        scanner.scan_ports("8.8.8.8")
+
+
 @pytest.mark.parametrize(
     ("mac_address", "expected"),
     [
@@ -201,5 +229,11 @@ def test_discovery_does_not_schedule_when_cancelled(monkeypatch) -> None:
     )
     cancel_event = threading.Event()
     cancel_event.set()
+    progress: list[tuple[int, int, int]] = []
 
-    assert discover_devices("192.168.1.0/24", cancel_event=cancel_event) == []
+    assert discover_devices(
+        "192.168.1.0/24",
+        cancel_event=cancel_event,
+        progress_cb=lambda *args: progress.append(args),
+    ) == []
+    assert progress == []

@@ -77,8 +77,12 @@ def test_initialize_migrates_existing_database_without_losing_rows(tmp_path) -> 
         old_device = connection.execute(
             "SELECT ip_address FROM devices WHERE scan_id = 1"
         ).fetchone()
+        profile_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='device_profiles'"
+        ).fetchone()
     assert {"health_score", "avg_latency", "packet_loss"} <= scan_columns
     assert {"vendor", "device_role", "is_new"} <= device_columns
+    assert profile_table == ("device_profiles",)
     assert old_row == ("old-scan", "192.168.1.0/24")
     assert old_device == ("192.168.1.2",)
 

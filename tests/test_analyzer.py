@@ -81,6 +81,22 @@ def test_calculate_network_health_and_activity_readiness() -> None:
     assert unreachable["activity_readiness"]["web_browsing"]["status"] == "Not ready"
 
 
+def test_network_health_score_stays_within_bounds() -> None:
+    scenarios = (
+        [],
+        [{"status": "Unreachable", "packet_loss_pct": 100}],
+        [{
+            "avg_latency_ms": 1_000_000,
+            "max_latency_ms": 1_000_000,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+        }],
+    )
+    for devices in scenarios:
+        score = calculate_network_health(devices)["score"]
+        assert 0 <= score <= 100
+
+
 def test_flag_new_devices_normalizes_macs_and_handles_empty_baseline() -> None:
     devices = [
         {"mac_address": "AA-BB-CC-DD-EE-FF"},
@@ -96,14 +112,18 @@ def test_flag_new_devices_normalizes_macs_and_handles_empty_baseline() -> None:
 
 
 def test_analyze_open_ports_includes_risk_and_generic_fallback() -> None:
-    advisories = analyze_open_ports([23, 443, 65000])
+    advisories = analyze_open_ports([23, 443, 445, 3389, 65000])
 
-    assert [advisory["port"] for advisory in advisories] == [23, 443, 65000]
+    assert [advisory["port"] for advisory in advisories] == [23, 443, 445, 3389, 65000]
     assert advisories[0]["service"] == "Telnet"
     assert advisories[0]["risk"] == "High"
     assert advisories[1]["risk"] == "Info"
-    assert advisories[2]["service"] == "Unknown service"
-    assert advisories[2]["fix_step"]
+    assert advisories[2]["service"] == "SMB"
+    assert advisories[2]["risk"] == "High"
+    assert advisories[3]["service"] == "Remote Desktop"
+    assert advisories[3]["risk"] == "High"
+    assert advisories[4]["service"] == "Unknown service"
+    assert advisories[4]["fix_step"]
 
 
 def test_generate_action_plan_prioritizes_findings_and_compares_trend() -> None:
