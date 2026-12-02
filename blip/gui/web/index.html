@@ -321,18 +321,18 @@
                     <svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg>
                   </button>
                 </div>
-                <div class="chart-placeholder" id="radar-chart" role="group" aria-label="Radar chart will appear after a network scan">
+                <div class="radar-chart-well" id="radar-chart" role="group" aria-label="Empty five-axis network health radar chart">
                   <span class="chart-placeholder-icon" aria-hidden="true">
                     <svg class="icon"><use href="#icon-dashboard"></use></svg>
                   </span>
-                  <p>Run a scan to see your five network health scores.</p>
+                  <p>Radar scores appear after a scan.</p>
                 </div>
-                <div class="radar-legend" aria-label="Radar chart measures">
-                  <span>Speed</span>
-                  <span>Stability</span>
-                  <span>Packet loss</span>
-                  <span>Device health</span>
-                  <span>Security</span>
+                <div class="radar-axis-list" id="radar-axis-list" aria-label="Radar axis scores">
+                  <div class="radar-axis-row" data-axis="speed"><span>Speed</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="stability"><span>Stability</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="packet_loss"><span>Packet loss</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="device_health"><span>Device health</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="security"><span>Security</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
                 </div>
               </section>
 
@@ -346,10 +346,23 @@
                     <span>Waiting for scan</span>
                   </span>
                 </div>
-                <ul class="insight-list" id="insights-list">
+                <div class="empty-state-stage insights-empty-stage" id="insights-empty-state">
+                  <ul class="empty-placeholder-rows" aria-hidden="true">
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                  </ul>
+                  <div class="empty-state-overlay">
+                    <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <strong>Insights appear after a scan</strong>
+                    <span>Get concise findings about your local network.</span>
+                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                  </div>
+                </div>
+                <ul class="insight-list" id="insights-list" hidden>
                   <li class="insight-row insight-neutral">
                     <span class="insight-symbol" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
-                    <span>Run a scan to see plain-English insights about your network.</span>
+                    <span>Network insights will appear after a scan.</span>
                   </li>
                 </ul>
               </section>
@@ -387,7 +400,20 @@
                     <h3 id="actions-title">Recommended actions</h3>
                   </div>
                 </div>
-                <div class="action-list" id="recommended-actions">
+                <div class="empty-state-stage actions-empty-stage" id="actions-empty-state">
+                  <ul class="empty-placeholder-rows" aria-hidden="true">
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                  </ul>
+                  <div class="empty-state-overlay">
+                    <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-scan"></use></svg></span>
+                    <strong>Actions follow your scan</strong>
+                    <span>Recommendations are based on local network results.</span>
+                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                  </div>
+                </div>
+                <div class="action-list" id="recommended-actions" hidden>
                   <button class="action-row" type="button" data-page-target="devices">
                     <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
                     <span class="action-copy">
@@ -469,13 +495,18 @@
                   <tbody id="device-rows">
                     <tr class="empty-table-row">
                       <td colspan="8">
-                        <div class="empty-state">
-                          <span class="empty-state-icon" aria-hidden="true">
-                            <svg class="icon"><use href="#icon-devices"></use></svg>
-                          </span>
-                          <strong>No devices to show yet</strong>
-                          <span>Scan your local network to see connected devices and their response times.</span>
-                          <button class="button button-primary button-empty-scan" type="button" data-empty-scan>Scan network</button>
+                        <div class="empty-state-stage devices-empty-stage">
+                          <div class="device-placeholder-rows" aria-hidden="true">
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                          </div>
+                          <div class="empty-state-overlay">
+                            <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
+                            <strong>Your devices appear after a scan</strong>
+                            <span>Scan your local network to view connected devices.</span>
+                            <button class="button button-primary button-empty-scan" type="button" data-empty-scan>Scan network</button>
+                          </div>
                         </div>
                       </td>
                     </tr>

@@ -248,12 +248,17 @@
     const scoreElement = document.getElementById("health-score");
     const ring = document.getElementById("health-ring-progress");
     const scoreBox = document.querySelector(".score-value");
+    const scoreCard = document.querySelector(".score-card");
     if (score === null) {
+      scoreCard.classList.add("is-empty");
       scoreElement.textContent = "—";
       ring.setAttribute("stroke-dashoffset", String(RING_CIRCUMFERENCE));
+      scoreBox.setAttribute("aria-label", "No network health score yet");
       setText("health-label", "Ready when you are");
+      setPill(scoreCard.querySelector(".card-heading .status-pill"), "Not checked", "neutral");
       return;
     }
+    scoreCard.classList.remove("is-empty");
     const target = Math.round(clamp(score, 0, 100));
     const tone = target >= 85 ? "var(--ok-solid)" : target >= 70 ? "var(--warn-solid)" : "var(--bad-solid)";
     ring.setAttribute("stroke", tone);
@@ -300,43 +305,40 @@
 
   function renderRadar(axes) {
     const target = document.getElementById("radar-chart");
-    if (!latestScan) {
-      target.innerHTML = `<span class="chart-placeholder-icon" aria-hidden="true">${icon("devices")}</span><p>Run a scan to see your five network health scores.</p>`;
-      target.setAttribute("aria-label", "Radar chart will appear after a network scan");
-      return;
-    }
-    const values = AXES.map((axis) => clamp(number(axes[axis.key]) || 0, 0, 100));
-    const cx = 220;
-    const cy = 164;
-    const radius = 86;
+    const values = AXES.map((axis) => latestScan ? number(axes[axis.key]) : null);
+    const hasScores = Boolean(latestScan && values.every((value) => value !== null));
+    const cx = 150;
+    const cy = 108;
+    const radius = 82;
     const angle = (index) => -Math.PI / 2 + index * Math.PI * 2 / AXES.length;
     const point = (index, value) => ({
-      x: cx + Math.cos(angle(index)) * radius * value / 100,
-      y: cy + Math.sin(angle(index)) * radius * value / 100,
+      x: cx + Math.cos(angle(index)) * radius * clamp(value, 0, 100) / 100,
+      y: cy + Math.sin(angle(index)) * radius * clamp(value, 0, 100) / 100,
     });
     const pointString = (points) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
     const grids = [20, 40, 60, 80, 100].map((level) =>
-      `<polygon points="${pointString(AXES.map((_, index) => point(index, level)))}" fill="none" stroke="var(--border-strong)" stroke-width="1"></polygon>`
+      `<polygon points="${pointString(AXES.map((_, index) => point(index, level)))}" fill="none" stroke="var(--hairline)" stroke-width="1"></polygon>`
     ).join("");
     const spokes = AXES.map((_, index) => {
       const end = point(index, 100);
-      return `<line x1="${cx}" y1="${cy}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="var(--divider)"></line>`;
+      return `<line x1="${cx}" y1="${cy}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="var(--hairline)"></line>`;
     }).join("");
-    const labels = AXES.map((axis, index) => {
-      const a = angle(index);
-      const anchor = Math.abs(Math.cos(a)) < 0.25 ? "middle" : Math.cos(a) > 0 ? "start" : "end";
-      const pct = { x: cx + Math.cos(a) * 112, y: cy + Math.sin(a) * 112 };
-      const name = { x: cx + Math.cos(a) * 145, y: cy + Math.sin(a) * 145 };
-      const value = values[index];
-      const color = value >= 80 ? "var(--ok-fg)" : value >= 50 ? "var(--warn-fg)" : "var(--bad-fg)";
-      return `<text x="${pct.x.toFixed(1)}" y="${pct.y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" fill="${color}" font-size="12" font-weight="700">${Math.round(value)}%</text><text x="${name.x.toFixed(1)}" y="${name.y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" fill="var(--text-muted)" font-size="11">${escapeHtml(axis.label)}</text>`;
-    }).join("");
-    const vertices = values.map((value, index) => point(index, value));
-    const dots = vertices.map((p) =>
-      `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"></circle>`
-    ).join("");
-    target.innerHTML = `<svg viewBox="0 0 440 328" role="img" aria-labelledby="radar-title-svg radar-desc-svg" style="display:block;width:100%;max-height:300px;overflow:visible"><title id="radar-title-svg">Network Health Summary</title><desc id="radar-desc-svg">Five network scores from zero to one hundred.</desc>${grids}${spokes}<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2.5" stroke-linejoin="round"></polygon>${dots}${labels}</svg>`;
-      target.setAttribute("aria-label", "Five-axis network health radar chart");
+    let scorePolygon = "";
+    if (hasScores) {
+      const vertices = values.map((value, index) => point(index, value));
+      scorePolygon = `<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"></polygon>`;
+    }
+    target.classList.toggle("is-empty", !hasScores);
+    target.innerHTML = `<svg viewBox="0 0 300 216" role="img" aria-labelledby="radar-title-svg radar-desc-svg" style="display:block;width:100%;height:100%"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${scorePolygon}</svg>`;
+    target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
+    document.querySelectorAll(".radar-axis-row").forEach((row) => {
+      const value = latestScan ? number(axes[row.dataset.axis]) : null;
+      const label = row.querySelector("strong");
+      const fill = row.querySelector(".radar-axis-track i");
+      label.textContent = value === null ? "—%" : `${Math.round(clamp(value, 0, 100))}%`;
+      fill.style.width = value === null ? "0%" : `${clamp(value, 0, 100)}%`;
+      row.classList.toggle("is-empty", value === null);
+    });
   }
 
   function renderTrend() {
@@ -363,8 +365,13 @@
       button.setAttribute("aria-pressed", String(active));
     });
     if (!points.length) {
-      target.style.display = "grid";
-      target.innerHTML = `<span class="chart-placeholder-icon" aria-hidden="true">${icon("clock")}</span><p>Your scan history will appear here.</p>`;
+      const y = (value) => 190 - value * 170 / 100;
+      const grid = [0, 25, 50, 75, 100].map((value) =>
+        `<line x1="44" y1="${y(value)}" x2="618" y2="${y(value)}" stroke="var(--hairline)"></line><text x="8" y="${y(value) + 4}" fill="var(--text-muted)" font-size="11">${value}%</text>`
+      ).join("");
+      target.style.display = "flex";
+      target.innerHTML = `<svg viewBox="0 0 640 220" role="img" aria-label="Empty score trend chart with score axes" style="display:block;width:100%;min-width:0;flex:1 1 350px"><title>Health score trend</title>${grid}<line x1="44" y1="${y(TYPICAL_SCORE)}" x2="618" y2="${y(TYPICAL_SCORE)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><text x="44" y="212" fill="var(--text-muted)" font-size="11">Earlier</text><text x="618" y="212" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile is-empty"><span>Your score</span><strong>—</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>Typical home</span><strong>80</strong><small>out of 100</small></div></aside>`;
+      target.setAttribute("aria-label", "Empty score trend chart with typical home benchmark");
       setText("trend-comparison-label", "Typical home network: 80");
       return;
     }
@@ -400,7 +407,7 @@
       `<text x="${index ? right : left}" y="212" text-anchor="${index ? "end" : "start"}" fill="var(--text-muted)" font-size="11">${escapeHtml(item.timestamp ? formatDate(item.timestamp) : "Scan")}</text>`
     ).join("");
     target.style.display = "flex";
-    target.innerHTML = `<svg viewBox="0 0 ${width} 220" role="img" aria-labelledby="trend-svg-title trend-svg-desc" style="display:block;width:100%;min-width:0;flex:1 1 350px"><title id="trend-svg-title">Health score trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".28"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${y(comparison).toFixed(1)}" x2="${right}" y2="${y(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>${dots}${endLabels}</svg><aside aria-label="Score comparison" style="display:grid;flex:0 1 142px;min-width:118px;align-content:center;gap:8px;text-align:left"><div style="padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--card)"><span style="display:block;color:var(--text-muted);font-size:12px">Your Score</span><strong style="display:block;color:var(--primary);font-size:26px;line-height:1.2">${Math.round(current)}</strong><span style="color:var(--text-muted);font-size:12px">out of 100</span></div><div style="padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--card)"><span style="display:block;color:var(--text-muted);font-size:12px">${escapeHtml(comparisonLabel)}</span><strong style="display:block;color:var(--text-secondary);font-size:26px;line-height:1.2">${Math.round(comparison)}</strong><span style="color:var(--text-muted);font-size:12px">out of 100</span></div></aside>`;
+    target.innerHTML = `<svg viewBox="0 0 ${width} 220" role="img" aria-labelledby="trend-svg-title trend-svg-desc" style="display:block;width:100%;min-width:0;flex:1 1 350px"><title id="trend-svg-title">Health score trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".28"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${y(comparison).toFixed(1)}" x2="${right}" y2="${y(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>${dots}${endLabels}</svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile"><span>Your score</span><strong>${Math.round(current)}</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>${escapeHtml(comparisonLabel)}</span><strong>${Math.round(comparison)}</strong><small>out of 100</small></div></aside>`;
     target.setAttribute("aria-label", "Health score area chart and comparison scores");
   }
 
@@ -418,9 +425,16 @@
 
   function renderInsights() {
     const list = document.getElementById("insights-list");
-    if (!Array.isArray(insights) || !insights.length) return;
+    const emptyState = document.getElementById("insights-empty-state");
+    const hasScan = Boolean(latestScan);
+    emptyState.hidden = hasScan;
+    list.hidden = !hasScan;
+    if (!hasScan) return;
     list.replaceChildren();
-    insights.slice(0, 5).forEach((message) => {
+    const messages = Array.isArray(insights) && insights.length
+      ? insights.slice(0, 5)
+      : ["No notable connection or security concerns were identified."];
+    messages.forEach((message) => {
       const text = String(message);
       const lower = text.toLowerCase();
       const tone = /unreachable|did not respond|high-risk/.test(lower) ? "bad"
@@ -440,9 +454,20 @@
 
   function renderActions() {
     const container = document.getElementById("recommended-actions");
-    const recommendations = actionPlan.recommendations;
-    if (!Array.isArray(recommendations) || !recommendations.length) return;
+    const emptyState = document.getElementById("actions-empty-state");
+    const hasScan = Boolean(latestScan);
+    emptyState.hidden = hasScan;
+    container.hidden = !hasScan;
+    if (!hasScan) return;
     container.replaceChildren();
+    const recommendations = actionPlan.recommendations;
+    if (!Array.isArray(recommendations) || !recommendations.length) {
+      const row = document.createElement("div");
+      row.className = "insight-row insight-ok";
+      row.innerHTML = `${icon("check-circle")}<span>No action is needed based on this scan.</span>`;
+      container.append(row);
+      return;
+    }
     const actions = recommendations.filter((item) => item && item.severity !== "Info").slice(0, 3);
     if (!actions.length) {
       const row = document.createElement("div");
@@ -522,23 +547,38 @@
       row.className = "empty-table-row";
       const cell = document.createElement("td");
       cell.colSpan = 8;
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.innerHTML = `<span class="empty-state-icon">${icon("devices")}</span>`;
-      const heading = document.createElement("strong");
-      heading.textContent = devices.length ? "No matching devices" : "No devices to show yet";
-      const description = document.createElement("span");
-      description.textContent = devices.length ? "Try a different search." : "Scan your local network to see connected devices and their response times.";
-      empty.append(heading, description);
-      if (!devices.length) {
+      if (devices.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        const heading = document.createElement("strong");
+        heading.textContent = "No matching devices";
+        const description = document.createElement("span");
+        description.textContent = "Try a different search.";
+        empty.append(heading, description);
+        cell.append(empty);
+      } else {
+        const stage = document.createElement("div");
+        stage.className = "empty-state-stage devices-empty-stage";
+        stage.innerHTML = `<div class="device-placeholder-rows" aria-hidden="true">${Array.from({ length: 3 }, () => `<div class="device-placeholder-row">${"<i></i>".repeat(8)}</div>`).join("")}</div>`;
+        const overlay = document.createElement("div");
+        overlay.className = "empty-state-overlay";
+        const marker = document.createElement("span");
+        marker.className = "empty-state-icon";
+        marker.setAttribute("aria-hidden", "true");
+        marker.innerHTML = icon("devices");
+        const heading = document.createElement("strong");
+        heading.textContent = latestScan ? "No devices responded" : "Your devices appear after a scan";
+        const description = document.createElement("span");
+        description.textContent = "Scan your local network to view connected devices.";
         const scanButton = document.createElement("button");
         scanButton.className = "button button-primary button-empty-scan";
         scanButton.type = "button";
         scanButton.dataset.emptyScan = "";
-        scanButton.textContent = "Scan network";
-        empty.append(scanButton);
+        scanButton.textContent = latestScan ? "Scan again" : "Scan network";
+        overlay.append(marker, heading, description, scanButton);
+        stage.append(overlay);
+        cell.append(stage);
       }
-      cell.append(empty);
       row.append(cell);
       body.append(row);
       return;
@@ -1127,6 +1167,14 @@
 
   function setup() {
     renderLiveChart([]);
+    renderScore();
+    renderSummaryMetrics();
+    renderReadiness();
+    renderRadar({});
+    renderTrend();
+    renderInsights();
+    renderActions();
+    renderDevices();
     document.getElementById("scan-button").addEventListener("click", startScan);
     document.addEventListener("click", (event) => {
       if (event.target.closest("[data-empty-scan]")) startScan();
