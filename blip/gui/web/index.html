@@ -248,7 +248,33 @@
                 </div>
                 <div class="score-overview">
                   <div class="score-value" aria-label="No network health score yet">
-                    <strong id="health-score">—</strong>
+                    <span
+                      class="score-ring-wrap"
+                      style="position:relative;display:grid;width:96px;height:96px;flex:0 0 auto;place-items:center"
+                    >
+                      <svg
+                        viewBox="0 0 120 120"
+                        role="img"
+                        aria-label="Network health score ring"
+                        style="position:absolute;inset:0;width:100%;height:100%;overflow:visible"
+                      >
+                        <circle cx="60" cy="60" r="52" fill="none" stroke="var(--track)" stroke-width="10"></circle>
+                        <circle
+                          id="health-ring-progress"
+                          cx="60"
+                          cy="60"
+                          r="52"
+                          fill="none"
+                          stroke="var(--primary)"
+                          stroke-width="10"
+                          stroke-linecap="round"
+                          stroke-dasharray="326.73"
+                          stroke-dashoffset="326.73"
+                          transform="rotate(-90 60 60)"
+                        ></circle>
+                      </svg>
+                      <strong id="health-score" style="z-index:1;font-size:26px;line-height:1">—</strong>
+                    </span>
                     <span>/ 100</span>
                   </div>
                   <div class="score-message">
@@ -290,7 +316,7 @@
                     <svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg>
                   </button>
                 </div>
-                <div class="chart-placeholder" id="radar-chart" role="img" aria-label="Radar chart will appear after a network scan">
+                <div class="chart-placeholder" id="radar-chart" role="group" aria-label="Radar chart will appear after a network scan">
                   <span class="chart-placeholder-icon" aria-hidden="true">
                     <svg class="icon"><use href="#icon-dashboard"></use></svg>
                   </span>
@@ -332,7 +358,13 @@
                   </div>
                   <span class="muted-copy">Recent scans</span>
                 </div>
-                <div class="chart-placeholder trend-placeholder" id="trend-chart" role="img" aria-label="Score trend chart will appear after a scan">
+                <div
+                  class="chart-placeholder trend-placeholder"
+                  id="trend-chart"
+                  role="group"
+                  aria-label="Score trend chart will appear after a scan"
+                  style="display:flex;flex-flow:row wrap;align-items:stretch;justify-content:space-between;gap:12px"
+                >
                   <span class="chart-placeholder-icon" aria-hidden="true">
                     <svg class="icon"><use href="#icon-clock"></use></svg>
                   </span>
@@ -340,7 +372,7 @@
                 </div>
                 <div class="trend-legend">
                   <span><i class="legend-dot legend-your-score"></i>Your score</span>
-                  <span><i class="legend-dot legend-benchmark"></i>Typical home network: 80</span>
+                  <span><i class="legend-dot legend-benchmark"></i><span id="trend-comparison-label">Typical home network: 80</span></span>
                 </div>
               </section>
 
@@ -529,7 +561,7 @@
                     <span class="metric-unit">%</span>
                   </div>
                 </div>
-                <div class="chart-placeholder live-chart-placeholder" id="live-chart" role="img" aria-label="Live response time chart will appear when Live Watch starts">
+                <div class="chart-placeholder live-chart-placeholder" id="live-chart" role="group" aria-label="Live response time chart will appear when Live Watch starts">
                   <span class="chart-placeholder-icon" aria-hidden="true">
                     <svg class="icon"><use href="#icon-ping"></use></svg>
                   </span>
@@ -553,17 +585,17 @@
                 </div>
                 <p class="card-description">BLIP checks your adapter, router, and a fixed internet endpoint to help find where a connection issue starts.</p>
                 <ol class="troubleshoot-steps">
-                  <li class="troubleshoot-step">
+                  <li class="troubleshoot-step" data-hop="adapter">
                     <span class="step-marker">1</span>
                     <span class="step-copy"><strong>Your Wi-Fi</strong><span>Check that this device is connected.</span></span>
                     <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true">○</span><span>Not checked</span></span>
                   </li>
-                  <li class="troubleshoot-step">
+                  <li class="troubleshoot-step" data-hop="gateway">
                     <span class="step-marker">2</span>
                     <span class="step-copy"><strong>Your router</strong><span>Check whether your gateway responds.</span></span>
                     <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true">○</span><span>Not checked</span></span>
                   </li>
-                  <li class="troubleshoot-step">
+                  <li class="troubleshoot-step" data-hop="internet">
                     <span class="step-marker">3</span>
                     <span class="step-copy"><strong>Internet (ISP)</strong><span>Check the fixed internet and DNS endpoints.</span></span>
                     <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true">○</span><span>Not checked</span></span>
@@ -778,6 +810,33 @@
       </div>
     </dialog>
 
+    <dialog class="help-modal" id="nickname-modal" aria-labelledby="nickname-title" aria-describedby="nickname-description">
+      <form id="nickname-form">
+        <div class="modal-header">
+          <div>
+            <p class="eyebrow">DEVICE DETAILS</p>
+            <h2 id="nickname-title">Give this device a nickname</h2>
+            <p id="nickname-description">The name is saved only in your local BLIP database.</p>
+          </div>
+          <button class="icon-button modal-close" type="button" aria-label="Close nickname editor" data-nickname-cancel>
+            <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <div class="help-content" style="grid-template-columns:minmax(0,1fr)">
+          <label class="field-label" for="nickname-input">Nickname</label>
+          <label class="search-field">
+            <span class="sr-only">Device nickname</span>
+            <input id="nickname-input" type="text" maxlength="64" autocomplete="off" placeholder="For example, Living Room TV">
+          </label>
+          <p class="export-status" id="nickname-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="modal-footer">
+          <button class="button button-secondary" type="button" data-nickname-cancel>Cancel</button>
+          <button class="button button-primary" id="nickname-save-button" type="submit">Save nickname</button>
+        </div>
+      </form>
+    </dialog>
+
     <script>
       (() => {
         const pageButtons = document.querySelectorAll("[data-page-target]");
@@ -856,23 +915,8 @@
           document.getElementById("network-alert").hidden = true;
         });
 
-        window.addEventListener("pywebviewready", async () => {
-          const status = document.getElementById("connection-status");
-          try {
-            const state = await window.pywebview.api.get_initial_state();
-            const latest = state.latest_scan;
-            status.className = "status-pill status-ok";
-            status.innerHTML = '<span class="status-glyph" aria-hidden="true">✓</span><span>Bridge connected</span>';
-            if (latest && latest.timestamp) {
-              document.getElementById("last-scan").textContent = `Last scan: ${latest.timestamp}`;
-            }
-          } catch (error) {
-            status.className = "status-pill status-bad";
-            status.innerHTML = '<span class="status-glyph" aria-hidden="true">!</span><span>Bridge unavailable</span>';
-            status.setAttribute("title", error.message);
-          }
-        });
       })();
     </script>
+    <script src="app.js" defer></script>
   </body>
 </html>
