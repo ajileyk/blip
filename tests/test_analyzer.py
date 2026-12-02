@@ -1,4 +1,12 @@
-from blip.core.analyzer import calculate_statistics, classify_status, security_recommendations
+from blip.core.analyzer import (
+    analyze_open_ports,
+    calculate_network_health,
+    calculate_statistics,
+    classify_status,
+    flag_new_devices,
+    generate_action_plan,
+    security_recommendations,
+)
 
 
 def test_calculate_statistics() -> None:
@@ -19,3 +27,127 @@ def test_classify_status_thresholds() -> None:
     assert classify_status(20, 0) == "Healthy"
     assert classify_status(100, 0) == "Slow"
     assert classify_status(20, 100) == "Unreachable"
+
+
+def test_calculate_network_health_and_activity_readiness() -> None:
+    healthy = calculate_network_health(
+        [{
+            "avg_latency_ms": 40,
+            "max_latency_ms": 60,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+        }]
+    )
+    assert healthy["score"] >= 85
+    assert healthy["label"] == "Excellent"
+    assert healthy["activity_readiness"]["online_gaming"]["status"] == "Ready"
+
+    good = calculate_network_health(
+        [{
+            "avg_latency_ms": 100,
+            "max_latency_ms": 100,
+            "packet_loss_pct": 10,
+            "status": "Healthy",
+        }]
+    )
+    assert good["label"] == "Good"
+
+    fair = calculate_network_health(
+        [{
+            "avg_latency_ms": 250,
+            "max_latency_ms": 250,
+            "packet_loss_pct": 5,
+            "status": "Healthy",
+        }]
+    )
+    assert fair["label"] == "Fair"
+
+    limited = calculate_network_health(
+        [{
+            "avg_latency_ms": 150,
+            "max_latency_ms": 220,
+            "packet_loss_pct": 2,
+            "status": "Slow",
+        }]
+    )
+    assert limited["activity_readiness"]["video_calls"]["status"] == "Limited"
+    assert limited["activity_readiness"]["online_gaming"]["status"] == "Not ready"
+
+    unreachable = calculate_network_health(
+        [{"status": "Unreachable", "packet_loss_pct": 100}]
+    )
+    assert unreachable["score"] == 0
+    assert unreachable["label"] == "Needs Attention"
+    assert unreachable["activity_readiness"]["web_browsing"]["status"] == "Not ready"
+
+
+def test_flag_new_devices_normalizes_macs_and_handles_empty_baseline() -> None:
+    devices = [
+        {"mac_address": "AA-BB-CC-DD-EE-FF"},
+        {"mac_address": "11:22:33:44:55:66"},
+        {"mac_address": ""},
+    ]
+
+    assert flag_new_devices(devices, set()) is devices
+    assert [device["is_new"] for device in devices] == [False, False, False]
+
+    flag_new_devices(devices, {"aa:bb:cc:dd:ee:ff"})
+    assert [device["is_new"] for device in devices] == [False, True, False]
+
+
+def test_analyze_open_ports_includes_risk_and_generic_fallback() -> None:
+    advisories = analyze_open_ports([23, 443, 65000])
+
+    assert [advisory["port"] for advisory in advisories] == [23, 443, 65000]
+    assert advisories[0]["service"] == "Telnet"
+    assert advisories[0]["risk"] == "High"
+    assert advisories[1]["risk"] == "Info"
+    assert advisories[2]["service"] == "Unknown service"
+    assert advisories[2]["fix_step"]
+
+
+def test_generate_action_plan_prioritizes_findings_and_compares_trend() -> None:
+    result = generate_action_plan(
+        [{
+            "ip_address": "192.168.1.1",
+            "hostname": "router",
+            "mac_address": "00:11:22:33:44:55",
+            "avg_latency_ms": 20,
+            "max_latency_ms": 35,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "is_new": True,
+            "open_ports": [23],
+        }],
+        previous_summary={"health_score": 50},
+    )
+
+    assert result["health"]["score"] >= 85
+    assert len(result["top_actions"]) <= 3
+    assert any("Telnet" in action for action in result["top_actions"])
+    assert "improved by" in result["trend_summary"]
+    assert all(
+        "severity" in recommendation and "fix_step" in recommendation
+        for recommendation in result["recommendations"]
+    )
+    assert any(
+        recommendation["title"].startswith("Review new device")
+        for recommendation in result["recommendations"]
+    )
+    assert any(
+        recommendation["title"] == "Keep the router firewall enabled"
+        for recommendation in result["recommendations"]
+    )
+
+
+def test_generate_action_plan_reports_first_baseline_and_metric_trend() -> None:
+    baseline = generate_action_plan([])
+    assert baseline["trend_summary"] == "First recorded scan baseline."
+    assert baseline["top_actions"] == []
+
+    compared = generate_action_plan(
+        [{"avg_latency_ms": 20, "packet_loss_pct": 0, "status": "Healthy"}],
+        previous_summary={"avg_latency": 40, "packet_loss": 2},
+    )
+    assert "Average latency improved" in compared["trend_summary"]
+    assert "Packet loss improved" in compared["trend_summary"]
