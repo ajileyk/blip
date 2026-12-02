@@ -211,15 +211,16 @@
   }
 
   function renderHeader() {
-    setConnectionStatus("Bridge connected", "ok");
+    setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "ok");
     const timestamp = latestScan && (latestScan.timestamp || latestScan.started_at);
     setText("last-scan", `Last scan: ${formatDate(timestamp)}`);
     setText("device-count", latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet");
     const scanState = document.getElementById("dashboard-scan-state");
-    scanState.textContent = latestScan ? "Scan complete" : "No scan yet";
-    const scanPill = scanState.parentElement;
-    scanPill.className = `status-pill status-${latestScan ? "ok" : "neutral"}`;
-    scanPill.querySelector(".status-glyph").innerHTML = icon(latestScan ? "check-circle" : "clock");
+    const scanPill = scanState && scanState.parentElement;
+    if (scanPill) {
+      setPill(scanPill, latestScan ? "Scan complete" : "No scan yet", latestScan ? "ok" : "neutral");
+      if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
+    }
   }
 
   function renderSummaryMetrics() {
@@ -252,21 +253,29 @@
     if (score === null) {
       scoreCard.classList.add("is-empty");
       scoreElement.textContent = "—";
+      ring.setAttribute("stroke", "var(--primary)");
       ring.setAttribute("stroke-dashoffset", String(RING_CIRCUMFERENCE));
       scoreBox.setAttribute("aria-label", "No network health score yet");
       setText("health-label", "Ready when you are");
+      setText("health-description", "Run a scan to measure response times, stability, and device health.");
       setPill(scoreCard.querySelector(".card-heading .status-pill"), "Not checked", "neutral");
       return;
     }
     scoreCard.classList.remove("is-empty");
     const target = Math.round(clamp(score, 0, 100));
+    const health = actionPlan.health || {};
+    const label = health.label || scoreLabel(target);
     const tone = target >= 85 ? "var(--ok-solid)" : target >= 70 ? "var(--warn-solid)" : "var(--bad-solid)";
     ring.setAttribute("stroke", tone);
     if (scoreBox) scoreBox.setAttribute("aria-label", `Network health score ${target} out of 100`);
-    setText("health-label", actionPlan.health.label || scoreLabel(target));
+    setText("health-label", label);
+    setText(
+      "health-description",
+      actionPlan.trend_summary || "Based on average latency, packet loss, and reachable devices.",
+    );
     const pill = document.querySelector(".score-card .card-heading .status-pill");
     const style = statusStyle(scoreLabel(target));
-    setPill(pill, actionPlan.health.label || scoreLabel(target), style.tone);
+    setPill(pill, label, style.tone);
 
     const start = number(scoreElement.textContent) || 0;
     const started = performance.now();
@@ -307,37 +316,57 @@
     const target = document.getElementById("radar-chart");
     const values = AXES.map((axis) => latestScan ? number(axes[axis.key]) : null);
     const hasScores = Boolean(latestScan && values.every((value) => value !== null));
-    const cx = 150;
+    const cx = 160;
     const cy = 108;
-    const radius = 82;
+    const radius = 66;
     const angle = (index) => -Math.PI / 2 + index * Math.PI * 2 / AXES.length;
     const point = (index, value) => ({
       x: cx + Math.cos(angle(index)) * radius * clamp(value, 0, 100) / 100,
       y: cy + Math.sin(angle(index)) * radius * clamp(value, 0, 100) / 100,
     });
     const pointString = (points) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-    const grids = [20, 40, 60, 80, 100].map((level) =>
-      `<polygon points="${pointString(AXES.map((_, index) => point(index, level)))}" fill="none" stroke="var(--hairline)" stroke-width="1"></polygon>`
-    ).join("");
+    const grids = [20, 40, 60, 80, 100].map((level) => {
+      const stroke = level === 100 ? "var(--border-strong)" : "var(--hairline)";
+      const opacity = level === 100 ? "0.5" : "1";
+      return `<polygon points="${pointString(AXES.map((_, index) => point(index, level)))}" fill="none" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="1"></polygon>`;
+    }).join("");
     const spokes = AXES.map((_, index) => {
       const end = point(index, 100);
       return `<line x1="${cx}" y1="${cy}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="var(--hairline)"></line>`;
     }).join("");
+    const labelCoords = [
+      { x: 160, y: 26, anchor: "middle" },
+      { x: 232, y: 86, anchor: "start" },
+      { x: 206, y: 183, anchor: "start" },
+      { x: 114, y: 183, anchor: "end" },
+      { x: 88, y: 86, anchor: "end" },
+    ];
+    const axisLabels = AXES.map((axis, index) => {
+      const pos = labelCoords[index];
+      const fill = hasScores ? "var(--text-secondary)" : "var(--text-muted)";
+      return `<text x="${pos.x}" y="${pos.y}" fill="${fill}" font-size="11" font-weight="500" text-anchor="${pos.anchor}">${escapeHtml(axis.label)}</text>`;
+    }).join("");
     let scorePolygon = "";
+    let vertexDots = "";
     if (hasScores) {
       const vertices = values.map((value, index) => point(index, value));
       scorePolygon = `<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"></polygon>`;
+      vertexDots = vertices.map((vertex) =>
+        `<circle cx="${vertex.x.toFixed(1)}" cy="${vertex.y.toFixed(1)}" r="3.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"></circle>`
+      ).join("");
     }
     target.classList.toggle("is-empty", !hasScores);
-    target.innerHTML = `<svg viewBox="0 0 300 216" role="img" aria-labelledby="radar-title-svg radar-desc-svg" style="display:block;width:100%;height:100%"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${scorePolygon}</svg>`;
+    target.innerHTML = `<svg viewBox="0 0 320 208" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${axisLabels}${scorePolygon}${vertexDots}</svg>`;
     target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
     document.querySelectorAll(".radar-axis-row").forEach((row) => {
       const value = latestScan ? number(axes[row.dataset.axis]) : null;
+      const clamped = value === null ? null : Math.round(clamp(value, 0, 100));
       const label = row.querySelector("strong");
       const fill = row.querySelector(".radar-axis-track i");
-      label.textContent = value === null ? "—%" : `${Math.round(clamp(value, 0, 100))}%`;
-      fill.style.width = value === null ? "0%" : `${clamp(value, 0, 100)}%`;
-      row.classList.toggle("is-empty", value === null);
+      label.textContent = clamped === null ? "—%" : `${clamped}%`;
+      fill.style.width = clamped === null ? "0%" : `${clamped}%`;
+      row.dataset.tone = clamped === null ? "neutral" : clamped < 50 ? "bad" : clamped < 70 ? "warn" : "ok";
+      row.classList.toggle("is-empty", clamped === null);
     });
   }
 
@@ -364,13 +393,18 @@
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", String(active));
     });
+    const width = 600;
+    const height = 210;
+    const left = 38;
+    const right = 584;
+    const top = 16;
+    const bottom = 180;
+    const y = (value) => bottom - clamp(value, 0, 100) * (bottom - top) / 100;
+    const grid = [0, 25, 50, 75, 100].map((value) =>
+      `<line x1="${left}" y1="${y(value).toFixed(1)}" x2="${right}" y2="${y(value).toFixed(1)}" stroke="var(--hairline)"></line><text x="4" y="${(y(value) + 4).toFixed(1)}" fill="var(--text-muted)" font-size="11">${value}</text>`
+    ).join("");
     if (!points.length) {
-      const y = (value) => 190 - value * 170 / 100;
-      const grid = [0, 25, 50, 75, 100].map((value) =>
-        `<line x1="44" y1="${y(value)}" x2="618" y2="${y(value)}" stroke="var(--hairline)"></line><text x="8" y="${y(value) + 4}" fill="var(--text-muted)" font-size="11">${value}%</text>`
-      ).join("");
-      target.style.display = "flex";
-      target.innerHTML = `<svg viewBox="0 0 640 220" role="img" aria-label="Empty score trend chart with score axes" style="display:block;width:100%;min-width:0;flex:1 1 350px"><title>Health score trend</title>${grid}<line x1="44" y1="${y(TYPICAL_SCORE)}" x2="618" y2="${y(TYPICAL_SCORE)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><text x="44" y="212" fill="var(--text-muted)" font-size="11">Earlier</text><text x="618" y="212" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile is-empty"><span>Your score</span><strong>—</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>Typical home</span><strong>80</strong><small>out of 100</small></div></aside>`;
+      target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Empty score trend chart with score axes"><title>Health score trend</title>${grid}<line x1="${left}" y1="${y(TYPICAL_SCORE).toFixed(1)}" x2="${right}" y2="${y(TYPICAL_SCORE).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><text x="${left}" y="202" fill="var(--text-muted)" font-size="11">Earlier</text><text x="${right}" y="202" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile is-empty"><span>Your score</span><strong>—</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>Typical home</span><strong>80</strong><small>out of 100</small></div></aside>`;
       target.setAttribute("aria-label", "Empty score trend chart with typical home benchmark");
       setText("trend-comparison-label", "Typical home network: 80");
       return;
@@ -380,12 +414,6 @@
     const comparison = usePrevious ? points[points.length - 2].score : TYPICAL_SCORE;
     const comparisonLabel = usePrevious ? "Previous scan" : "Typical home network";
     setText("trend-comparison-label", `${comparisonLabel}: ${Math.round(comparison)}`);
-    const width = 640;
-    const left = 44;
-    const right = 618;
-    const top = 20;
-    const bottom = 190;
-    const y = (value) => bottom - clamp(value, 0, 100) * (bottom - top) / 100;
     const coords = points.map((item, index) => ({
       ...item,
       x: points.length === 1 ? (left + right) / 2 : left + index * (right - left) / (points.length - 1),
@@ -396,18 +424,14 @@
       : coords;
     const path = smoothPath(line);
     const area = `${path} L ${line[line.length - 1].x.toFixed(1)} ${bottom} L ${line[0].x.toFixed(1)} ${bottom} Z`;
-    const grid = [0, 25, 50, 75, 100].map((value) =>
-      `<line x1="${left}" y1="${y(value).toFixed(1)}" x2="${right}" y2="${y(value).toFixed(1)}" stroke="var(--divider)"></line><text x="8" y="${(y(value) + 4).toFixed(1)}" fill="var(--text-muted)" font-size="11">${value}</text>`
-    ).join("");
     const dots = coords.map((item) => {
       const label = `${formatDate(item.timestamp)} · ${Math.round(item.score)} out of 100`;
       return `<circle cx="${item.x.toFixed(1)}" cy="${item.y.toFixed(1)}" r="4" fill="var(--primary)" stroke="var(--card)" stroke-width="2"><title>${escapeHtml(label)}</title></circle>`;
     }).join("");
     const endLabels = [coords[0], coords[coords.length - 1]].map((item, index) =>
-      `<text x="${index ? right : left}" y="212" text-anchor="${index ? "end" : "start"}" fill="var(--text-muted)" font-size="11">${escapeHtml(item.timestamp ? formatDate(item.timestamp) : "Scan")}</text>`
+      `<text x="${index ? right : left}" y="202" text-anchor="${index ? "end" : "start"}" fill="var(--text-muted)" font-size="11">${escapeHtml(item.timestamp ? formatDate(item.timestamp) : "Scan")}</text>`
     ).join("");
-    target.style.display = "flex";
-    target.innerHTML = `<svg viewBox="0 0 ${width} 220" role="img" aria-labelledby="trend-svg-title trend-svg-desc" style="display:block;width:100%;min-width:0;flex:1 1 350px"><title id="trend-svg-title">Health score trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".28"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${y(comparison).toFixed(1)}" x2="${right}" y2="${y(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>${dots}${endLabels}</svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile"><span>Your score</span><strong>${Math.round(current)}</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>${escapeHtml(comparisonLabel)}</span><strong>${Math.round(comparison)}</strong><small>out of 100</small></div></aside>`;
+    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Health score trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".28"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${y(comparison).toFixed(1)}" x2="${right}" y2="${y(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>${dots}${endLabels}</svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile"><span>Your score</span><strong>${Math.round(current)}</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>${escapeHtml(usePrevious ? "Previous scan" : "Typical home")}</span><strong>${Math.round(comparison)}</strong><small>out of 100</small></div></aside>`;
     target.setAttribute("aria-label", "Health score area chart and comparison scores");
   }
 
@@ -426,30 +450,38 @@
   function renderInsights() {
     const list = document.getElementById("insights-list");
     const emptyState = document.getElementById("insights-empty-state");
+    const statePill = document.getElementById("insights-state");
     const hasScan = Boolean(latestScan);
     emptyState.hidden = hasScan;
     list.hidden = !hasScan;
-    if (!hasScan) return;
+    if (!hasScan) {
+      setPill(statePill, "Waiting for scan", "neutral");
+      return;
+    }
     list.replaceChildren();
     const messages = Array.isArray(insights) && insights.length
       ? insights.slice(0, 5)
       : ["No notable connection or security concerns were identified."];
+    let worstTone = "ok";
     messages.forEach((message) => {
       const text = String(message);
       const lower = text.toLowerCase();
       const tone = /unreachable|did not respond|high-risk/.test(lower) ? "bad"
-        : /loss|elevated|slow/.test(lower) ? "warn"
-          : /healthy|no action|no connection/.test(lower) ? "ok" : "neutral";
+        : /loss|elevated|slow|new device/.test(lower) ? "warn"
+          : /healthy|no action|no connection|responding quickly/.test(lower) ? "ok" : "neutral";
+      if (tone === "bad") worstTone = "bad";
+      else if (tone === "warn" && worstTone !== "bad") worstTone = "warn";
       const row = document.createElement("li");
       row.className = `insight-row insight-${tone}`;
       const glyph = document.createElement("span");
       glyph.className = "insight-symbol";
-      glyph.innerHTML = icon(tone === "bad" ? "x-circle" : tone === "warn" ? "alert-triangle" : tone === "ok" ? "check-circle" : "help-circle");
+      glyph.innerHTML = icon(tone === "bad" ? "x-circle" : tone === "warn" ? "alert-triangle" : tone === "ok" ? "check-circle" : "info-circle");
       const copy = document.createElement("span");
       copy.textContent = text;
       row.append(glyph, copy);
       list.append(row);
     });
+    setPill(statePill, `${messages.length} ${messages.length === 1 ? "finding" : "findings"}`, worstTone);
   }
 
   function renderActions() {
@@ -464,7 +496,7 @@
     if (!Array.isArray(recommendations) || !recommendations.length) {
       const row = document.createElement("div");
       row.className = "insight-row insight-ok";
-      row.innerHTML = `${icon("check-circle")}<span>No action is needed based on this scan.</span>`;
+      row.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No action is needed based on this scan.</span>`;
       container.append(row);
       return;
     }
@@ -472,7 +504,7 @@
     if (!actions.length) {
       const row = document.createElement("div");
       row.className = "insight-row insight-ok";
-      row.innerHTML = `${icon("check-circle")}<span>You're all set. Nothing needs your attention right now.</span>`;
+      row.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>You're all set. Nothing needs your attention right now.</span>`;
       container.append(row);
       return;
     }
@@ -499,6 +531,8 @@
       detail.textContent = String(action.explanation || action.fix_step || "Review this item on your local network.");
       copy.append(heading, detail);
       const chevron = document.createElement("span");
+      chevron.className = "action-chevron-wrap";
+      chevron.setAttribute("aria-hidden", "true");
       chevron.innerHTML = icon("chevron-right", "icon action-chevron");
       button.append(badge, copy, chevron);
       button.addEventListener("click", () => {
@@ -523,7 +557,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    target.scrollIntoView({ block: "start" });
+    window.scrollTo({ top: 0, behavior: "auto" });
   }
 
   function renderDevices() {
@@ -559,7 +593,7 @@
       } else {
         const stage = document.createElement("div");
         stage.className = "empty-state-stage devices-empty-stage";
-        stage.innerHTML = `<div class="device-placeholder-rows" aria-hidden="true">${Array.from({ length: 3 }, () => `<div class="device-placeholder-row">${"<i></i>".repeat(8)}</div>`).join("")}</div>`;
+        stage.innerHTML = `<div class="device-placeholder-rows" aria-hidden="true">${Array.from({ length: 4 }, () => `<div class="device-placeholder-row">${"<i></i>".repeat(8)}</div>`).join("")}</div>`;
         const overlay = document.createElement("div");
         overlay.className = "empty-state-overlay";
         const marker = document.createElement("span");
@@ -574,7 +608,7 @@
         scanButton.className = "button button-primary button-empty-scan";
         scanButton.type = "button";
         scanButton.dataset.emptyScan = "";
-        scanButton.textContent = latestScan ? "Scan again" : "Scan network";
+        scanButton.innerHTML = `<span>${latestScan ? "Scan again" : "Scan network"}</span>`;
         overlay.append(marker, heading, description, scanButton);
         stage.append(overlay);
         cell.append(stage);
@@ -583,6 +617,14 @@
       body.append(row);
       return;
     }
+    const typeLabels = {
+      router: "Router",
+      laptop: "Computer",
+      phone: "Phone",
+      tv: "TV / Media",
+      iot: "Smart device",
+      devices: "Local device",
+    };
     visible.forEach((device) => {
       const row = template.content.firstElementChild.cloneNode(true);
       const ip = String(device.ip_address || "");
@@ -600,17 +642,17 @@
       typeIcon.setAttribute("aria-hidden", "true");
       typeIcon.innerHTML = icon(type);
       const labels = document.createElement("span");
-      labels.style.cssText = "display:grid;gap:2px;min-width:0";
+      labels.className = "device-identity-labels";
       const name = document.createElement("button");
       name.type = "button";
       name.className = "device-name";
-      name.style.cssText = "border:0;padding:0;background:transparent;color:var(--link);font:inherit;font-weight:650;text-align:left;cursor:pointer";
+      name.title = "Click to rename device";
       name.textContent = String(device.nickname || device.hostname || ip || "Unknown device");
       name.setAttribute("aria-label", `Edit nickname for ${name.textContent}`);
       name.addEventListener("click", () => openNicknameEditor(device));
       const detail = document.createElement("span");
-      detail.style.cssText = "color:var(--text-muted);font-size:12px";
-      detail.textContent = String(device.vendor || device.device_role || type);
+      detail.className = "device-detail";
+      detail.textContent = String(device.vendor || device.device_role || typeLabels[type] || "Local device");
       labels.append(name, detail);
       badge.hidden = !device.is_new;
       identity.append(typeIcon, labels, badge);
@@ -624,11 +666,14 @@
       const marker = row.querySelector(".latency-range-marker");
       const rangeLabel = row.querySelector(".latency-range-label");
       if (average === null) {
-        marker.style.left = "0%";
+        range.classList.add("is-unreachable");
+        marker.hidden = true;
         rangeLabel.textContent = "—";
         range.setAttribute("aria-label", "No latency measurement available");
       } else {
-        marker.style.left = `${clamp(average / 250 * 100, 0, 100)}%`;
+        range.classList.remove("is-unreachable");
+        marker.hidden = false;
+        marker.style.left = `${clamp(average / 200 * 100, 3, 97)}%`;
         rangeLabel.textContent = `${formatNumber(average)} ms`;
         range.setAttribute("aria-label", `Average latency ${formatNumber(average)} milliseconds; maximum ${formatNumber(maximum)} milliseconds`);
       }
@@ -711,8 +756,13 @@
     setText("report-device-count", latestScan ? String(devices.length) : "—");
     setText("report-last-scan", latestScan ? formatDate(latestScan.timestamp || latestScan.started_at) : "Not yet scanned");
     setText("report-subnet", latestScan && latestScan.subnet || "Not available");
-    const state = document.getElementById("report-state");
-    setPill(state, latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
+    setPill(document.getElementById("report-state"), latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
+    setPill(document.getElementById("report-preview-state"), latestScan ? "Ready" : "Waiting for scan", latestScan ? "ok" : "neutral");
+    setPill(
+      document.getElementById("report-preview-note-pill"),
+      latestScan ? "Updated from latest scan" : "Preview will update after a scan",
+      latestScan ? "ok" : "neutral",
+    );
   }
 
   function renderSecurity() {
@@ -865,15 +915,25 @@
   }
 
   function setScanRunning(running) {
+    document.body.classList.toggle("is-scanning", running);
     document.getElementById("scan-progress").hidden = !running;
     document.getElementById("cancel-scan-button").hidden = !running;
     document.getElementById("scan-button").disabled = running;
     document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !running; });
+    const scanState = document.getElementById("dashboard-scan-state");
+    const scanPill = scanState && scanState.parentElement;
     if (running) {
       setConnectionStatus("Scanning local network", "info");
+      if (scanPill) {
+        setPill(scanPill, "Scanning…", "info");
+        if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
+      }
       setText("scan-progress-label", "Getting ready…");
       document.getElementById("scan-progress-track").setAttribute("aria-valuenow", "0");
       document.getElementById("scan-progress-value").style.width = "0%";
+    } else if (scanPill) {
+      setPill(scanPill, latestScan ? "Scan complete" : "No scan yet", latestScan ? "ok" : "neutral");
+      if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
     }
   }
 
@@ -1050,7 +1110,7 @@
     for (let value = 0; value <= axisMax; value += tickSize) ticks.push(value);
     const grid = ticks.map((value) => {
       const y = yAt(value);
-      return `<line x1="${left}" y1="${y.toFixed(1)}" x2="${right}" y2="${y.toFixed(1)}" stroke="var(--divider)"></line><text x="${left - 8}" y="${y.toFixed(1)}" fill="var(--text-muted)" font-size="10" text-anchor="end" dominant-baseline="middle">${value} ms</text>`;
+      return `<line x1="${left}" y1="${y.toFixed(1)}" x2="${right}" y2="${y.toFixed(1)}" stroke="var(--hairline)"></line><text x="${left - 8}" y="${y.toFixed(1)}" fill="var(--text-muted)" font-size="11" text-anchor="end" dominant-baseline="middle">${value} ms</text>`;
     }).join("");
     const thresholdY = yAt(100);
     const segments = [];
@@ -1074,7 +1134,7 @@
       return `<path d="${line} L ${last.x.toFixed(1)} ${bottom} L ${first.x.toFixed(1)} ${bottom} Z" fill="url(#live-watch-gradient)"></path>`;
     }).join("");
     const linePaths = segments.map((points) =>
-      `<path d="${smoothPath(points)}" fill="none" stroke="#007AFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>`
+      `<path d="${smoothPath(points)}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>`
     ).join("");
     const timeoutMarkers = values.map((value, index) => value === null
       ? `<path d="M ${(xAt(index) - 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) + 4).toFixed(1)} ${(bottom + 4).toFixed(1)} M ${(xAt(index) + 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) - 4).toFixed(1)} ${(bottom + 4).toFixed(1)}" stroke="var(--bad-solid)" stroke-width="2.5" stroke-linecap="round"><title>Timed out</title></path>`
@@ -1082,9 +1142,12 @@
     ).join("");
     const newest = validPoints.length ? validPoints[validPoints.length - 1] : null;
     const newestMarker = newest
-      ? `<circle cx="${newest.x.toFixed(1)}" cy="${newest.y.toFixed(1)}" r="5" fill="#007AFF" stroke="var(--card)" stroke-width="2"><title>${formatNumber(newest.value)} ms</title></circle>`
+      ? `<circle cx="${newest.x.toFixed(1)}" cy="${newest.y.toFixed(1)}" r="4.5" fill="var(--primary)" stroke="var(--card)" stroke-width="2"><title>${formatNumber(newest.value)} ms</title></circle>`
       : "";
-    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="live-chart-title" style="display:block;width:100%;height:auto"><title id="live-chart-title">Recent Live Watch response times, up to 30 samples</title><defs><linearGradient id="live-watch-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#007AFF" stop-opacity=".24"></stop><stop offset="100%" stop-color="#007AFF" stop-opacity=".015"></stop></linearGradient></defs>${grid}${areaPaths}${linePaths}<line x1="${left}" y1="${thresholdY.toFixed(1)}" x2="${right}" y2="${thresholdY.toFixed(1)}" stroke="#FF9F0A" stroke-width="1.5" stroke-dasharray="6 5"></line>${timeoutMarkers}${newestMarker}<text x="${left}" y="${height - 4}" fill="var(--text-muted)" font-size="11">Older</text><text x="${right}" y="${height - 4}" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg>`;
+    const emptyHint = values.length
+      ? ""
+      : `<div class="live-chart-empty-hint"><span>Select a device and press Start to stream live latency</span></div>`;
+    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="live-chart-title"><title id="live-chart-title">Recent Live Watch response times, up to 30 samples</title><defs><linearGradient id="live-watch-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".24"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".015"></stop></linearGradient></defs>${grid}${areaPaths}${linePaths}<line x1="${left}" y1="${thresholdY.toFixed(1)}" x2="${right}" y2="${thresholdY.toFixed(1)}" stroke="var(--warn-solid)" stroke-width="1.5" stroke-dasharray="6 5"></line>${timeoutMarkers}${newestMarker}<text x="${left}" y="${height - 4}" fill="var(--text-muted)" font-size="11">Older</text><text x="${right}" y="${height - 4}" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg>${emptyHint}`;
     target.setAttribute("aria-label", values.length
       ? "Rolling chart of up to 30 local response-time samples"
       : "Empty Live Watch chart axes. No samples yet.");
@@ -1144,9 +1207,20 @@
     }
   }
 
-  function showActionStatus(message) {
-    document.getElementById("network-alert").hidden = false;
-    setText("network-alert-title", "BLIP update");
+  function showActionStatus(message, tone = "warn") {
+    const alert = document.getElementById("network-alert");
+    const safeTone = ["ok", "warn", "bad", "info"].includes(tone) ? tone : "warn";
+    alert.className = `alert-banner alert-${safeTone}`;
+    alert.hidden = false;
+    const iconBox = alert.querySelector(".alert-icon");
+    if (iconBox) {
+      iconBox.innerHTML = icon(
+        safeTone === "bad" ? "x-circle"
+          : safeTone === "ok" ? "check-circle"
+            : safeTone === "info" ? "info-circle" : "alert-triangle",
+      );
+    }
+    setText("network-alert-title", safeTone === "bad" ? "Action could not complete" : "BLIP update");
     setText("network-alert-message", message);
   }
 
@@ -1178,6 +1252,12 @@
     document.getElementById("scan-button").addEventListener("click", startScan);
     document.addEventListener("click", (event) => {
       if (event.target.closest("[data-empty-scan]")) startScan();
+      if (event.target.closest("[data-empty-security]")) {
+        const select = document.getElementById("security-device");
+        if (!select.value && select.options.length > 1) select.selectedIndex = 1;
+        if (!select.value) select.focus();
+        startPortScan(select.value);
+      }
     });
     document.getElementById("cancel-scan-button").addEventListener("click", cancelScan);
     document.getElementById("download-report-button").addEventListener("click", () => exportReport("pdf"));

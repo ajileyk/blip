@@ -176,7 +176,7 @@
             </button>
             <button class="button button-secondary" id="download-report-button" type="button">
               <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
-              <span>Download Report</span>
+              <span>Download report</span>
             </button>
             <button
               class="help-trigger"
@@ -272,7 +272,7 @@
                   </div>
                   <div class="score-message">
                     <strong id="health-label">Ready when you are</strong>
-                    <p>Run a scan to measure response times, stability, and device health.</p>
+                    <p id="health-description">Run a scan to measure response times, stability, and device health.</p>
                   </div>
                 </div>
                 <div class="summary-metrics" aria-label="Network summary metrics">
@@ -310,6 +310,24 @@
                     <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span>
                   </div>
                 </div>
+                <div class="card-skeleton score-skeleton" data-skeleton hidden aria-hidden="true">
+                  <div class="skeleton-score-row">
+                    <div class="skeleton skeleton-ring"></div>
+                    <div class="skeleton-stack">
+                      <div class="skeleton skeleton-line skeleton-line-short"></div>
+                      <div class="skeleton skeleton-line"></div>
+                    </div>
+                  </div>
+                  <div class="skeleton-three-col">
+                    <div class="skeleton skeleton-kpi"></div>
+                    <div class="skeleton skeleton-kpi"></div>
+                    <div class="skeleton skeleton-kpi"></div>
+                  </div>
+                  <div class="skeleton skeleton-row"></div>
+                  <div class="skeleton skeleton-row"></div>
+                  <div class="skeleton skeleton-row"></div>
+                  <div class="skeleton skeleton-row"></div>
+                </div>
               </section>
 
               <section class="card radar-card" aria-labelledby="radar-title">
@@ -328,11 +346,19 @@
                   <p>Radar scores appear after a scan.</p>
                 </div>
                 <div class="radar-axis-list" id="radar-axis-list" aria-label="Radar axis scores">
-                  <div class="radar-axis-row" data-axis="speed"><span>Speed</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
-                  <div class="radar-axis-row" data-axis="stability"><span>Stability</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
-                  <div class="radar-axis-row" data-axis="packet_loss"><span>Packet loss</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
-                  <div class="radar-axis-row" data-axis="device_health"><span>Device health</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
-                  <div class="radar-axis-row" data-axis="security"><span>Security</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row is-empty" data-axis="speed"><span>Speed</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row is-empty" data-axis="stability"><span>Stability</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row is-empty" data-axis="packet_loss"><span>Packet loss</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row is-empty" data-axis="device_health"><span>Device health</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row is-empty" data-axis="security"><span>Security</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                </div>
+                <div class="card-skeleton radar-skeleton" data-skeleton hidden aria-hidden="true">
+                  <div class="skeleton skeleton-well"></div>
+                  <div class="skeleton skeleton-bar"></div>
+                  <div class="skeleton skeleton-bar"></div>
+                  <div class="skeleton skeleton-bar"></div>
+                  <div class="skeleton skeleton-bar"></div>
+                  <div class="skeleton skeleton-bar"></div>
                 </div>
               </section>
 
@@ -341,7 +367,7 @@
                   <div>
                     <h3 id="insights-title">Insights</h3>
                   </div>
-                  <span class="status-pill status-neutral">
+                  <span class="status-pill status-neutral" id="insights-state">
                     <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
                     <span>Waiting for scan</span>
                   </span>
@@ -356,7 +382,7 @@
                     <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
                     <strong>Insights appear after a scan</strong>
                     <span>Get concise findings about your local network.</span>
-                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                    <button class="button button-primary" type="button" data-empty-scan><span>Scan network</span></button>
                   </div>
                 </div>
                 <ul class="insight-list" id="insights-list" hidden>
@@ -365,6 +391,11 @@
                     <span>Network insights will appear after a scan.</span>
                   </li>
                 </ul>
+                <div class="card-skeleton list-skeleton" data-skeleton hidden aria-hidden="true">
+                  <div class="skeleton skeleton-row-lg"></div>
+                  <div class="skeleton skeleton-row-lg"></div>
+                  <div class="skeleton skeleton-row-lg"></div>
+                </div>
               </section>
 
               <section class="card trend-card" aria-labelledby="trend-title">
@@ -392,6 +423,15 @@
                   <span><i class="legend-dot legend-your-score"></i>Your score</span>
                   <span><i class="legend-dot legend-benchmark"></i><span id="trend-comparison-label">Typical home network: 80</span></span>
                 </div>
+                <div class="card-skeleton trend-skeleton" data-skeleton hidden aria-hidden="true">
+                  <div class="skeleton-trend-split">
+                    <div class="skeleton skeleton-chart"></div>
+                    <div class="skeleton-stack">
+                      <div class="skeleton skeleton-tile-lg"></div>
+                      <div class="skeleton skeleton-tile-lg"></div>
+                    </div>
+                  </div>
+                </div>
               </section>
 
               <section class="card actions-card" aria-labelledby="actions-title">
@@ -410,7 +450,7 @@
                     <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-scan"></use></svg></span>
                     <strong>Actions follow your scan</strong>
                     <span>Recommendations are based on local network results.</span>
-                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                    <button class="button button-primary" type="button" data-empty-scan><span>Scan network</span></button>
                   </div>
                 </div>
                 <div class="action-list" id="recommended-actions" hidden>
@@ -420,7 +460,7 @@
                       <strong>See what's connected</strong>
                       <span>Review the devices on your local network.</span>
                     </span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                   <button class="action-row" type="button" data-page-target="ping-test">
                     <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
@@ -428,7 +468,7 @@
                       <strong>Check your connection</strong>
                       <span>Run a guided check of your adapter, router, and internet.</span>
                     </span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                   <button class="action-row" type="button" data-page-target="security">
                     <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
@@ -436,17 +476,15 @@
                       <strong>Review device security</strong>
                       <span>Check common services on devices you select.</span>
                     </span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                 </div>
+                <div class="card-skeleton list-skeleton" data-skeleton hidden aria-hidden="true">
+                  <div class="skeleton skeleton-row-lg"></div>
+                  <div class="skeleton skeleton-row-lg"></div>
+                  <div class="skeleton skeleton-row-lg"></div>
+                </div>
               </section>
-
-              <div class="skeleton-grid" data-skeleton hidden aria-hidden="true">
-                <div class="skeleton skeleton-heading"></div>
-                <div class="skeleton skeleton-line"></div>
-                <div class="skeleton skeleton-line skeleton-line-short"></div>
-                <div class="skeleton skeleton-block"></div>
-              </div>
             </div>
           </section>
 
@@ -500,18 +538,25 @@
                             <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                             <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                             <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                           </div>
                           <div class="empty-state-overlay">
                             <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
                             <strong>Your devices appear after a scan</strong>
                             <span>Scan your local network to view connected devices.</span>
-                            <button class="button button-primary button-empty-scan" type="button" data-empty-scan>Scan network</button>
+                            <button class="button button-primary button-empty-scan" type="button" data-empty-scan><span>Scan network</span></button>
                           </div>
                         </div>
                       </td>
                     </tr>
                   </tbody>
                 </table>
+              </div>
+              <div class="card-skeleton devices-skeleton" data-skeleton hidden aria-hidden="true">
+                <div class="skeleton skeleton-row-lg"></div>
+                <div class="skeleton skeleton-row-lg"></div>
+                <div class="skeleton skeleton-row-lg"></div>
+                <div class="skeleton skeleton-row-lg"></div>
               </div>
               <template id="device-row-template">
                 <tr>
@@ -568,7 +613,7 @@
                   <select id="live-watch-target">
                     <option value="">Select a scanned device</option>
                   </select>
-                  <button class="button button-secondary" id="live-watch-start" type="button">
+                  <button class="button button-primary" id="live-watch-start" type="button">
                     <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
                     <span>Start</span>
                   </button>
@@ -657,7 +702,7 @@
                   <div>
                     <h3 id="report-preview-title">Report preview</h3>
                   </div>
-                  <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Waiting for scan</span></span>
+                  <span class="status-pill status-neutral" id="report-preview-state"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Waiting for scan</span></span>
                 </div>
                 <div class="report-preview">
                   <div class="report-preview-brand">
@@ -671,7 +716,7 @@
                     <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
                   </dl>
                   <div class="report-preview-note">
-                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Preview will update after a scan</span></span>
+                    <span class="status-pill status-neutral" id="report-preview-note-pill"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Preview will update after a scan</span></span>
                   </div>
                 </div>
               </section>
@@ -686,17 +731,17 @@
                   <button class="action-row export-action" id="export-pdf-button" type="button">
                     <span class="export-file-icon">PDF</span>
                     <span class="action-copy"><strong>Export PDF</strong><span>A print-ready report with your scan summary.</span></span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                   <button class="action-row export-action" id="export-html-button" type="button">
                     <span class="export-file-icon">HTML</span>
                     <span class="action-copy"><strong>Export HTML</strong><span>An offline report you can open in a browser.</span></span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                   <button class="action-row export-action" id="copy-summary-button" type="button">
                     <span class="export-file-icon export-copy-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
                     <span class="action-copy"><strong>Copy summary</strong><span>Copy a plain-text overview to your clipboard.</span></span>
-                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                   </button>
                 </div>
                 <p class="export-status" id="export-status" role="status" aria-live="polite">Reports are created locally on this device.</p>
@@ -724,7 +769,7 @@
                 </div>
                 <button class="action-row inset-alert-action" type="button" data-page-target="devices">
                   <span class="action-copy"><strong>Review devices</strong></span>
-                  <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
                 </button>
               </section>
               <section class="card security-summary-card" aria-labelledby="security-summary-title">
@@ -765,12 +810,19 @@
                     </select>
                   </label>
                 </div>
-                <div class="empty-state compact-empty" id="security-empty-state">
-                  <span class="empty-state-icon" aria-hidden="true">
-                    <svg class="icon"><use href="#icon-security"></use></svg>
-                  </span>
-                  <strong>No security check yet</strong>
-                  <span>Run a check on a selected local device to see its open ports.</span>
+                <div class="empty-state-stage security-empty-stage" id="security-empty-state">
+                  <ul class="empty-placeholder-rows security-placeholder-rows" aria-hidden="true">
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-pill"></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-pill"></span></li>
+                  </ul>
+                  <div class="empty-state-overlay">
+                    <span class="empty-state-icon" aria-hidden="true">
+                      <svg class="icon"><use href="#icon-security"></use></svg>
+                    </span>
+                    <strong>No security check yet</strong>
+                    <span>Run a check on a selected local device to see its open ports.</span>
+                    <button class="button button-primary" type="button" data-empty-security><span>Check security</span></button>
+                  </div>
                 </div>
                 <div class="port-findings-list" id="port-findings" hidden></div>
               </section>
@@ -883,6 +935,10 @@
         function setTheme(theme, persist) {
           const isDark = theme === "dark";
           document.documentElement.dataset.theme = isDark ? "dark" : "light";
+          const themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) {
+            themeMeta.setAttribute("content", isDark ? "#0A0A0C" : "#F2F2F7");
+          }
           themeToggle.setAttribute("aria-checked", String(isDark));
           themeToggle.setAttribute(
             "aria-label",
@@ -926,7 +982,7 @@
                 navLink.removeAttribute("aria-current");
               }
             });
-            document.getElementById(`page-${target}`)?.scrollIntoView({ block: "start" });
+            window.scrollTo({ top: 0, behavior: "auto" });
           });
         });
 
