@@ -7,56 +7,60 @@
   <style>
     :root {
       color-scheme: light;
-      font-family: "Segoe UI", Arial, sans-serif;
-      color: #111A33;
-      background: #F4F6FB;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+        "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      color: #1C1C1E;
+      background: #F2F2F7;
+      font-feature-settings: "tnum";
+      font-variant-numeric: tabular-nums;
     }
     * { box-sizing: border-box; }
-    body { margin: 0 auto; max-width: 1240px; padding: 28px 20px; background: #F4F6FB; }
-    main, section { background: #FFFFFF; border: 1px solid #E3E7F1; border-radius: 12px; margin-bottom: 18px; }
-    section { padding: 22px; box-shadow: 0 2px 8px #111A3310; }
+    body { margin: 0 auto; max-width: 1120px; padding: 28px 20px; background: #F2F2F7; }
+    main, section { margin-bottom: 16px; border-radius: 18px; background: #FFFFFF; }
+    section { padding: 22px; }
     h1, h2, h3, p { margin-top: 0; }
-    h1 { margin-bottom: 8px; font-size: 1.65rem; }
-    h2 { margin-bottom: 16px; color: #111A33; font-size: 1.2rem; }
-    h3 { margin-bottom: 6px; font-size: 1rem; }
-    .banner { padding: 26px; color: #FFFFFF; background: #0F1B3D; border-radius: 12px; }
-    .banner h1 { color: #FFFFFF; }
-    .banner-meta, .trend { color: #C9D3F0; }
-    .banner-meta { margin-bottom: 18px; }
-    .score-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-    .score { font-size: 2rem; font-weight: 700; }
-    .score-label { color: #C9D3F0; }
-    .readiness { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)); gap: 10px; margin-top: 20px; }
-    .readiness-badge { padding: 11px 12px; border: 1px solid #25356B; border-radius: 8px; background: #17285A; }
+    h1 { margin-bottom: 8px; font-size: 1.7rem; font-weight: 680; letter-spacing: -.035em; }
+    h2 { margin-bottom: 14px; color: #1C1C1E; font-size: 1.1rem; font-weight: 650; }
+    h3 { margin-bottom: 6px; font-size: 1rem; font-weight: 650; }
+    .banner { padding: 26px; }
+    .banner-meta, .trend { color: #636366; }
+    .banner-meta { margin-bottom: 18px; font-size: .88rem; line-height: 1.5; }
+    .score-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+    .score { color: #007AFF; font-size: 2.2rem; font-weight: 680; letter-spacing: -.04em; }
+    .score small { color: #8E8E93; font-size: .9rem; font-weight: 550; }
+    .score-label { color: #636366; }
+    .readiness { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)); gap: 0; margin-top: 20px; padding: 8px 14px; border-radius: 12px; background: #F9F9FB; }
+    .readiness-badge { padding: 11px 12px; border-bottom: 1px solid rgba(0, 0, 0, .08); }
     .readiness-badge strong, .readiness-badge span { display: block; }
-    .readiness-badge span { margin-top: 4px; color: #C9D3F0; }
-    .Ready { color: #16A36A; }
-    .Limited { color: #C77700; }
-    .Not-ready { color: #D92D20; }
-    .actions { padding: 18px 22px; background: #E8EDFF; border: 1px solid #C7D2FF; border-radius: 10px; }
-    .actions h2 { margin-bottom: 10px; color: #243BB8; }
+    .readiness-badge span { margin-top: 4px; color: #636366; }
+    .readiness-badge:nth-last-child(-n+4) { border-bottom: 0; }
+    .Ready { color: #1E7E34; }
+    .Limited { color: #A35700; }
+    .Not-ready { color: #C81E1E; }
+    .actions { padding: 18px 22px; background: #EBF4FF; }
+    .actions h2 { margin-bottom: 10px; color: #0062CC; }
     .checklist { list-style: none; margin: 0; padding: 0; }
     .checklist li { display: flex; gap: 10px; margin: 9px 0; line-height: 1.45; }
-    .check { flex: 0 0 auto; width: 17px; height: 17px; margin-top: 2px; border: 1.5px solid #3B5BFF; border-radius: 4px; background: #FFFFFF; }
+    .check { flex: 0 0 auto; width: 17px; height: 17px; margin-top: 2px; border: 1.5px solid #007AFF; border-radius: 5px; background: #FFFFFF; }
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
-    th, td { padding: 10px 9px; border-bottom: 1px solid #E3E7F1; text-align: left; vertical-align: top; }
-    th { color: #4A5573; background: #F8F9FD; white-space: nowrap; }
-    tbody tr:nth-child(even) { background: #FAFBFE; }
-    .status, .risk, .new-tag { display: inline-block; padding: 4px 8px; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
-    .status.healthy, .risk.info { color: #0F7A4A; background: #E3F6EC; }
-    .status.slow, .risk.medium { color: #8A5A00; background: #FFF3D6; }
-    .status.unreachable, .risk.high { color: #B42318; background: #FDE8E6; }
-    .new-tag { color: #2F4BE0; background: #E8EDFF; }
-    .finding { padding: 15px 0; border-top: 1px solid #EDF0F7; }
+    table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    th, td { padding: 11px 9px; border-bottom: 1px solid rgba(0, 0, 0, .08); text-align: left; vertical-align: top; }
+    th { color: #636366; background: #F9F9FB; font-size: .76rem; font-weight: 600; white-space: nowrap; }
+    tbody tr:nth-child(even) { background: #F9F9FB; }
+    .status, .risk, .new-tag { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: .76rem; font-weight: 600; white-space: nowrap; }
+    .status.healthy, .risk.info { color: #1E7E34; background: #EAF9EE; }
+    .status.slow, .risk.medium { color: #A35700; background: #FFF4E5; }
+    .status.unreachable, .risk.high { color: #C81E1E; background: #FFECEB; }
+    .new-tag { color: #0062CC; background: #EBF4FF; }
+    .finding { padding: 16px 0; border-top: 1px solid rgba(0, 0, 0, .08); }
     .finding:first-of-type { border-top: 0; padding-top: 0; }
-    .finding p { margin: 7px 0; color: #4A5573; line-height: 1.45; }
-    .fix { color: #111A33 !important; }
-    .troubleshoot { margin-top: 18px; padding: 15px; border: 1px solid #E3E7F1; border-radius: 8px; background: #F8F9FD; }
+    .finding p { margin: 7px 0; color: #636366; line-height: 1.5; }
+    .fix { color: #1C1C1E !important; }
+    .troubleshoot { margin-top: 18px; padding: 15px; border-radius: 12px; background: #F9F9FB; }
     .troubleshoot ul { margin-bottom: 0; padding-left: 20px; }
     .glossary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; }
-    .glossary p { margin: 0; color: #4A5573; line-height: 1.45; }
-    .muted { color: #5F6B8A; }
+    .glossary p { margin: 0; color: #636366; line-height: 1.5; }
+    .muted { color: #8E8E93; }
     @media (max-width: 720px) {
       body { padding: 14px 10px; }
       .readiness { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -65,8 +69,9 @@
     }
     @media print {
       body { max-width: none; padding: 0; background: #FFFFFF; }
-      main, section { break-inside: avoid; box-shadow: none; }
-      .banner { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      main, section { break-inside: avoid; }
+      .banner, .actions, .readiness, th, .status, .risk, .new-tag { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      table { font-size: 9pt; }
     }
   </style>
 </head>
@@ -145,8 +150,8 @@
         {{ finding.title|default("Recommendation", true) }}
         {% if finding.port is defined %} (port {{ finding.port }}){% endif %}
       </h3>
-      <p>{{ finding.explanation|default("", true) }}</p>
-      {% if finding.fix_step %}<p class="fix"><strong>What to do:</strong> {{ finding.fix_step }}</p>{% endif %}
+      <p><strong>What this means:</strong> {{ finding.explanation|default("", true) }}</p>
+      {% if finding.fix_step %}<p class="fix"><strong>How to fix it:</strong> {{ finding.fix_step }}</p>{% endif %}
     </article>
     {% else %}
     <p class="muted">No security findings were reported.</p>

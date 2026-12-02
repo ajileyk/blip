@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import ipaddress
 import json
@@ -58,6 +59,19 @@ def _number(value: object) -> float | None:
     except (TypeError, ValueError):
         return None
     return result if result is not None and math.isfinite(result) else None
+
+
+def _metric_value(result: object, *keys: str) -> float | None:
+    for key in keys:
+        value = (
+            result.get(key)
+            if isinstance(result, Mapping)
+            else getattr(result, key, None)
+        )
+        parsed = _number(value)
+        if parsed is not None:
+            return parsed
+    return None
 
 
 def _device_values(
@@ -424,8 +438,11 @@ class _ApiController:
     def _private_target(target: str) -> str:
         if not isinstance(target, str):
             raise ValueError("Choose a valid private IPv4 address.")
+        target = target.strip()
+        match = re.search(r"((?:\d{1,3}\.){3}\d{1,3})\s*$", target)
+        candidate = match.group(1) if match else target
         try:
-            address = ipaddress.ip_address(target)
+            address = ipaddress.ip_address(candidate)
         except (TypeError, ValueError) as exc:
             raise ValueError("Choose a valid private IPv4 address.") from exc
         if (
@@ -440,7 +457,7 @@ class _ApiController:
         return str(address)
 
     def start_live_watch(self, target: str) -> dict[str, object]:
-        """Start a 1.5-second rolling ping monitor for a private LAN target."""
+        """Start a 1.2-second rolling ping monitor for a private LAN target."""
         try:
             address = self._private_target(target)
         except ValueError as exc:
@@ -468,6 +485,7 @@ class _ApiController:
         stop_event: threading.Event,
     ) -> None:
         samples: deque[float | None] = deque(maxlen=30)
+        maximums: deque[float | None] = deque(maxlen=30)
         while not stop_event.is_set():
             cycle_started = time.monotonic()
             try:
@@ -476,10 +494,20 @@ class _ApiController:
                 logger.exception("Live Watch failed for %s.", address)
                 self._emit("blip:live-watch-error", {"target": address, "message": str(exc)})
                 return
-            raw_latency = _number(result.get("avg_latency_ms"))
-            reachable = (_number(result.get("packet_loss_pct")) or 100) < 100
+            raw_latency = _metric_value(result, "avg_latency_ms", "avg_latency")
+            raw_maximum = _metric_value(result, "max_latency_ms", "max_latency")
+            packet_loss = _metric_value(result, "packet_loss_pct", "packet_loss")
+            reachable = raw_latency is not None and (
+                packet_loss is None or packet_loss < 100
+            )
             samples.append(raw_latency if reachable else None)
+            maximums.append(
+                (raw_maximum if raw_maximum is not None else raw_latency)
+                if reachable
+                else None
+            )
             valid = [sample for sample in samples if sample is not None]
+            valid_maximums = [sample for sample in maximums if sample is not None]
             self._emit(
                 "blip:live-watch-tick",
                 {
@@ -487,22 +515,30 @@ class _ApiController:
                     "sample": samples[-1],
                     "samples": list(samples),
                     "average_latency_ms": round(sum(valid) / len(valid), 2) if valid else None,
-                    "max_latency_ms": round(max(valid), 2) if valid else None,
+                    "max_latency_ms": (
+                        round(max(valid_maximums), 2) if valid_maximums else None
+                    ),
                     "packet_loss_pct": round(
                         sum(sample is None for sample in samples) / len(samples) * 100,
                         2,
                     ),
                 },
             )
-            stop_event.wait(max(0.0, 1.5 - (time.monotonic() - cycle_started)))
+            stop_event.wait(max(0.0, 1.2 - (time.monotonic() - cycle_started)))
 
     def stop_live_watch(self) -> dict[str, object]:
         """Stop the active Live Watch loop."""
         with self._lock:
             stop_event = self._live_watch_stop
-        if stop_event is None or stop_event.is_set():
+            worker = self._live_watch_thread
+        if stop_event is None or worker is None or not worker.is_alive():
             return {"status": "not_running"}
         stop_event.set()
+        if worker is not threading.current_thread():
+            worker.join(timeout=3.0)
+        if worker.is_alive():
+            logger.warning("Live Watch worker did not stop within the timeout.")
+            return {"status": "error", "message": "Live Watch is still stopping."}
         return {"status": "stopped"}
 
     def scan_device_ports(self, ip: str) -> dict[str, object]:

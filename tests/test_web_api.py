@@ -272,12 +272,23 @@ def test_scan_can_be_cancelled_without_native_window_or_subprocess(
     assert api.get_initial_state() == {"status": "closed"}
 
 
-def test_live_watch_can_be_stopped_without_native_window_or_live_socket(
+@pytest.mark.parametrize(
+    "ping_result",
+    [
+        {"avg_latency_ms": 12, "max_latency_ms": 18, "packet_loss_pct": 0},
+        SimpleNamespace(avg_latency_ms=12, max_latency_ms=18, packet_loss_pct=0),
+    ],
+    ids=["mapping", "attribute-object"],
+)
+def test_live_watch_parses_metrics_and_stops_cleanly_without_native_window_or_live_socket(
     monkeypatch,
     tmp_path,
+    ping_result,
 ) -> None:
     ping_started = threading.Event()
     release_ping = threading.Event()
+    tick_emitted = threading.Event()
+    ticks = []
     ping_calls = []
     native_window = Mock()
     subprocess_run = Mock()
@@ -286,11 +297,12 @@ def test_live_watch_can_be_stopped_without_native_window_or_live_socket(
         ping_calls.append((address, count))
         ping_started.set()
         assert release_ping.wait(timeout=2)
-        return {
-            "avg_latency_ms": 12,
-            "max_latency_ms": 12,
-            "packet_loss_pct": 0,
-        }
+        return ping_result
+
+    def capture_tick(controller, event_name, payload):
+        if event_name == "blip:live-watch-tick":
+            ticks.append(payload)
+            tick_emitted.set()
 
     monkeypatch.setitem(
         sys.modules,
@@ -299,6 +311,7 @@ def test_live_watch_can_be_stopped_without_native_window_or_live_socket(
     )
     monkeypatch.setattr(web_api_module.subprocess, "run", subprocess_run)
     monkeypatch.setattr(web_api_module, "ping_metrics", ping_metrics)
+    monkeypatch.setattr(web_api_module._ApiController, "_emit", capture_tick)
     api = BlipWebApi(DatabaseManager(tmp_path / "history.db"))
     worker = None
     try:
@@ -310,6 +323,8 @@ def test_live_watch_can_be_stopped_without_native_window_or_live_socket(
         controller = web_api_module._controller_for(api)
         assert controller is not None
         worker = controller._live_watch_thread
+        release_ping.set()
+        assert tick_emitted.wait(timeout=2)
         assert api.stop_live_watch() == {"status": "stopped"}
         assert api.stop_live_watch() == {"status": "not_running"}
     finally:
@@ -320,7 +335,18 @@ def test_live_watch_can_be_stopped_without_native_window_or_live_socket(
     native_window.assert_not_called()
     subprocess_run.assert_not_called()
     assert ping_calls == [("192.168.1.25", 1)]
+    assert ticks[0]["sample"] == 12
+    assert ticks[0]["samples"] == [12]
+    assert ticks[0]["average_latency_ms"] == 12
+    assert ticks[0]["max_latency_ms"] == 18
+    assert ticks[0]["packet_loss_pct"] == 0
     assert api.get_initial_state() == {"status": "closed"}
+
+
+def test_live_watch_strips_display_label_from_private_target() -> None:
+    assert web_api_module._ApiController._private_target(
+        "Main Router 192.168.1.1"
+    ) == "192.168.1.1"
 
 
 @pytest.mark.parametrize(

@@ -17,20 +17,20 @@
     { key: "web_browsing", label: "Web browsing" },
   ];
   const PORT_DETAILS = {
-    21: { service: "FTP", risk: "High", icon: "x-circle" },
-    22: { service: "SSH", risk: "Medium", icon: "alert-triangle" },
-    23: { service: "Telnet", risk: "High", icon: "x-circle" },
-    25: { service: "SMTP", risk: "Medium", icon: "alert-triangle" },
-    53: { service: "DNS", risk: "Info", icon: "help-circle" },
-    80: { service: "HTTP", risk: "Medium", icon: "alert-triangle" },
-    135: { service: "Microsoft RPC", risk: "Medium", icon: "alert-triangle" },
-    139: { service: "NetBIOS", risk: "Medium", icon: "alert-triangle" },
-    443: { service: "HTTPS", risk: "Info", icon: "help-circle" },
-    445: { service: "SMB", risk: "High", icon: "x-circle" },
-    3306: { service: "MySQL", risk: "High", icon: "x-circle" },
-    3389: { service: "Remote Desktop", risk: "High", icon: "x-circle" },
-    5900: { service: "VNC", risk: "High", icon: "x-circle" },
-    8080: { service: "Alternate HTTP", risk: "Medium", icon: "alert-triangle" },
+    21: { service: "FTP", risk: "High", meaning: "FTP can expose file transfers without encryption.", fix: "Turn FTP off if you don't use it. If needed, use an encrypted alternative and restrict access." },
+    22: { service: "SSH", risk: "Medium", meaning: "SSH allows remote command-line access to this device.", fix: "Keep it only if needed, use key-based access, and install device updates." },
+    23: { service: "Telnet", risk: "High", meaning: "Telnet allows remote access without encrypting login details.", fix: "Turn Telnet off and use a secure remote-access option only when required." },
+    25: { service: "SMTP", risk: "Medium", meaning: "SMTP is used to send email and may be intended on a mail server.", fix: "If this device isn't a mail server, disable the service or restrict it to trusted devices." },
+    53: { service: "DNS", risk: "Info", meaning: "DNS helps devices look up internet addresses and is often expected on routers.", fix: "Leave it enabled if your router provides DNS. Review the router's access settings if unexpected." },
+    80: { service: "HTTP", risk: "Medium", meaning: "HTTP can provide a web page or device settings without an encrypted connection.", fix: "Use HTTPS for administration when available, and disable the web service if you don't need it." },
+    135: { service: "Microsoft RPC", risk: "Medium", meaning: "Windows uses RPC for some local network services.", fix: "Keep Windows and the device firewall up to date. Restrict access to your private network." },
+    139: { service: "NetBIOS", risk: "Medium", meaning: "NetBIOS can support older Windows file and printer sharing.", fix: "Disable legacy sharing if unused, and keep file sharing limited to trusted networks." },
+    443: { service: "HTTPS", risk: "Info", meaning: "HTTPS is commonly used for secure web pages and device administration.", fix: "This is often expected. Keep the service updated and review it only if you don't recognize it." },
+    445: { service: "SMB", risk: "High", meaning: "SMB provides Windows file and printer sharing to other devices.", fix: "Turn off file sharing if unused, and restrict SMB to trusted devices on your private network." },
+    3306: { service: "MySQL", risk: "High", meaning: "MySQL accepts database connections from other devices.", fix: "Restrict database access to trusted devices or disable the service if it isn't needed." },
+    3389: { service: "Remote Desktop", risk: "High", meaning: "Remote Desktop allows other devices to control this Windows device.", fix: "Disable Remote Desktop if unused. If needed, restrict access and use strong account security." },
+    5900: { service: "VNC", risk: "High", meaning: "VNC can allow another device to view or control this device remotely.", fix: "Disable VNC if unused. If needed, secure it with authentication and restrict who can connect." },
+    8080: { service: "Alternate HTTP", risk: "Medium", meaning: "A web service is listening on an alternate port and may expose settings or content.", fix: "Check which app uses this service. Disable it if unneeded and restrict access if it is an admin page." },
   };
   const ICONS = {
     router: '<path d="m5 10-2-5m16 5 2-5"></path><rect x="3" y="10" width="18" height="10" rx="2"></rect><path d="M7 15h.01M11 15h.01M15 15h.01"></path>',
@@ -40,6 +40,7 @@
     iot: '<rect x="5" y="5" width="14" height="14" rx="3"></rect><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"></path><circle cx="12" cy="12" r="2"></circle>',
     devices: '<rect x="3" y="4" width="13" height="12" rx="2"></rect><path d="M7 20h5m-2.5-4v4"></path><rect x="17" y="8" width="4" height="12" rx="1.5"></rect>',
     "check-circle": '<circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.5 2.5L16 9"></path>',
+    "info-circle": '<circle cx="12" cy="12" r="9"></circle><path d="M12 11v5m0-8h.01"></path>',
     "alert-triangle": '<path d="M10.3 4.2 2.8 17.1A2 2 0 0 0 4.5 20h15a2 2 0 0 0 1.7-2.9L13.7 4.2a2 2 0 0 0-3.4 0Z"></path><path d="M12 9v4m0 3h.01"></path>',
     "x-circle": '<circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6m0-6-6 6"></path>',
     "chevron-right": '<path d="m9 18 6-6-6-6"></path>',
@@ -63,6 +64,8 @@
   let nicknames = {};
   let sharedCopy = {};
   let insights = [];
+  let trendMode = "typical";
+  let liveWatchRunning = false;
   let pendingNicknameDevice = null;
   let pendingPortScan = null;
   const securityResults = new Map();
@@ -107,13 +110,17 @@
     if (element) element.textContent = value === null || value === undefined ? "—" : String(value);
   }
 
-  function setPill(element, label, tone, glyph) {
+  function setPill(element, label, tone) {
     if (!element) return;
     element.className = `status-pill status-${tone || "neutral"}`;
     const mark = document.createElement("span");
     mark.className = "status-glyph";
     mark.setAttribute("aria-hidden", "true");
-    mark.textContent = glyph || "○";
+    const iconName = tone === "ok" ? "check-circle"
+      : tone === "warn" ? "alert-triangle"
+        : tone === "bad" ? "x-circle"
+          : tone === "info" ? "info-circle" : "clock";
+    mark.innerHTML = icon(iconName);
     const text = document.createElement("span");
     text.textContent = label;
     element.replaceChildren(mark, text);
@@ -122,16 +129,16 @@
   function statusStyle(status) {
     const value = String(status || "").toLowerCase();
     if (["healthy", "ready", "connected", "saved", "copied", "all clear", "excellent", "good"].includes(value)) {
-      return { tone: "ok", glyph: "✓" };
+      return { tone: "ok" };
     }
     if (["slow", "limited", "warning", "checking", "fair", "review findings"].includes(value)) {
-      return { tone: "warn", glyph: "!" };
+      return { tone: "warn" };
     }
     if (["unreachable", "not ready", "failed", "error", "needs attention"].includes(value)) {
-      return { tone: "bad", glyph: "×" };
+      return { tone: "bad" };
     }
-    if (["info", "informational"].includes(value)) return { tone: "info", glyph: "i" };
-    return { tone: "neutral", glyph: "○" };
+    if (["info", "informational"].includes(value)) return { tone: "info" };
+    return { tone: "neutral" };
   }
 
   function getBridge() {
@@ -140,8 +147,8 @@
     return bridge;
   }
 
-  function setConnectionStatus(label, tone, glyph) {
-    setPill(document.getElementById("connection-status"), label, tone, glyph);
+  function setConnectionStatus(label, tone) {
+    setPill(document.getElementById("connection-status"), label, tone);
   }
 
   function updateState(state) {
@@ -189,13 +196,14 @@
   function renderAll(radarAxes) {
     renderHeader();
     renderScore();
+    renderSummaryMetrics();
     renderReadiness();
     renderRadar(radarAxes);
     renderTrend();
     renderInsights();
     renderActions();
     renderDevices();
-    populateDeviceSelect("live-watch-target", "Select a scanned device");
+    populateDeviceSelect("live-watch-target", "Select a scanned device", true);
     populateDeviceSelect("security-device", "Choose a device");
     renderReports();
     renderSecurity();
@@ -203,7 +211,7 @@
   }
 
   function renderHeader() {
-    setConnectionStatus("Bridge connected", "ok", "✓");
+    setConnectionStatus("Bridge connected", "ok");
     const timestamp = latestScan && (latestScan.timestamp || latestScan.started_at);
     setText("last-scan", `Last scan: ${formatDate(timestamp)}`);
     setText("device-count", latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet");
@@ -211,7 +219,23 @@
     scanState.textContent = latestScan ? "Scan complete" : "No scan yet";
     const scanPill = scanState.parentElement;
     scanPill.className = `status-pill status-${latestScan ? "ok" : "neutral"}`;
-    scanPill.querySelector(".status-glyph").textContent = latestScan ? "✓" : "○";
+    scanPill.querySelector(".status-glyph").innerHTML = icon(latestScan ? "check-circle" : "clock");
+  }
+
+  function renderSummaryMetrics() {
+    const latencies = devices
+      .map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms))
+      .filter((value) => value !== null);
+    const losses = devices
+      .map((device) => number(device.packet_loss_pct ?? device.packet_loss))
+      .filter((value) => value !== null);
+    const averageLatency = latencies.length
+      ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : null;
+    const averageLoss = losses.length
+      ? losses.reduce((sum, value) => sum + value, 0) / losses.length : null;
+    setText("summary-device-count", latestScan ? String(devices.length) : "—");
+    setText("summary-latency", averageLatency === null ? "—" : `${formatNumber(averageLatency)} ms`);
+    setText("summary-packet-loss", averageLoss === null ? "—" : `${formatNumber(averageLoss)}%`);
   }
 
   function scoreValue() {
@@ -237,7 +261,7 @@
     setText("health-label", actionPlan.health.label || scoreLabel(target));
     const pill = document.querySelector(".score-card .card-heading .status-pill");
     const style = statusStyle(scoreLabel(target));
-    setPill(pill, actionPlan.health.label || scoreLabel(target), style.tone, style.glyph);
+    setPill(pill, actionPlan.health.label || scoreLabel(target), style.tone);
 
     const start = number(scoreElement.textContent) || 0;
     const started = performance.now();
@@ -266,10 +290,10 @@
       const item = READINESS[index];
       const status = readiness && item && readiness[item.key] && readiness[item.key].status;
       if (!status) {
-        setPill(tile.querySelector(".status-pill"), "Not checked", "neutral", "○");
+        setPill(tile.querySelector(".status-pill"), "Not checked", "neutral");
       } else {
         const style = statusStyle(status);
-        setPill(tile.querySelector(".status-pill"), status, style.tone, style.glyph);
+        setPill(tile.querySelector(".status-pill"), status, style.tone);
       }
     });
   }
@@ -329,6 +353,15 @@
         timestamp: latestScan && (latestScan.timestamp || latestScan.started_at) || "",
       });
     }
+    const hasPrevious = points.length > 1;
+    const previousButton = document.querySelector('[data-trend-mode="previous"]');
+    previousButton.disabled = !hasPrevious;
+    if (!hasPrevious && trendMode === "previous") trendMode = "typical";
+    document.querySelectorAll("[data-trend-mode]").forEach((button) => {
+      const active = button.dataset.trendMode === trendMode;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
     if (!points.length) {
       target.style.display = "grid";
       target.innerHTML = `<span class="chart-placeholder-icon" aria-hidden="true">${icon("clock")}</span><p>Your scan history will appear here.</p>`;
@@ -336,8 +369,9 @@
       return;
     }
 
-    const comparison = points.length > 1 ? points[points.length - 2].score : TYPICAL_SCORE;
-    const comparisonLabel = points.length > 1 ? "Previous scan" : "Typical home network";
+    const usePrevious = trendMode === "previous" && hasPrevious;
+    const comparison = usePrevious ? points[points.length - 2].score : TYPICAL_SCORE;
+    const comparisonLabel = usePrevious ? "Previous scan" : "Typical home network";
     setText("trend-comparison-label", `${comparisonLabel}: ${Math.round(comparison)}`);
     const width = 640;
     const left = 44;
@@ -496,6 +530,14 @@
       const description = document.createElement("span");
       description.textContent = devices.length ? "Try a different search." : "Scan your local network to see connected devices and their response times.";
       empty.append(heading, description);
+      if (!devices.length) {
+        const scanButton = document.createElement("button");
+        scanButton.className = "button button-primary button-empty-scan";
+        scanButton.type = "button";
+        scanButton.dataset.emptyScan = "";
+        scanButton.textContent = "Scan network";
+        empty.append(scanButton);
+      }
       cell.append(empty);
       row.append(cell);
       body.append(row);
@@ -555,7 +597,7 @@
       cells[6].textContent = loss === null ? "—" : `${formatNumber(loss)}%`;
       const status = String(device.status || (loss >= 100 ? "Unreachable" : "Healthy"));
       const style = statusStyle(status);
-      setPill(cells[7].querySelector(".status-pill"), status, style.tone, style.glyph);
+      setPill(cells[7].querySelector(".status-pill"), status, style.tone);
       body.append(row);
     });
   }
@@ -596,16 +638,31 @@
     }
   }
 
-  function populateDeviceSelect(id, placeholder) {
+  function populateDeviceSelect(id, placeholder, preferRouter = false) {
     const select = document.getElementById(id);
     const current = select.value;
+    const mainRouter = preferRouter
+      ? devices.find((device) => String(device.device_role || "").toLowerCase() === "main router" && device.ip_address)
+        || devices.find((device) => device.device_type === "router" && device.ip_address)
+      : null;
+    const orderedDevices = mainRouter
+      ? [mainRouter, ...devices.filter((device) => device !== mainRouter)]
+      : devices;
     select.replaceChildren(new Option(placeholder, ""));
-    devices.forEach((device) => {
+    orderedDevices.forEach((device) => {
       if (device.ip_address) {
-        select.add(new Option(`${device.nickname || device.hostname || device.ip_address} · ${device.ip_address}`, device.ip_address));
+        const name = device.nickname
+          || (device === mainRouter && device.device_role)
+          || device.hostname
+          || device.ip_address;
+        select.add(new Option(`${name} · ${device.ip_address}`, device.ip_address));
       }
     });
-    if (Array.from(select.options).some((option) => option.value === current)) select.value = current;
+    if (current && Array.from(select.options).some((option) => option.value === current)) {
+      select.value = current;
+    } else if (mainRouter && mainRouter.ip_address) {
+      select.value = mainRouter.ip_address;
+    }
   }
 
   function renderReports() {
@@ -615,13 +672,16 @@
     setText("report-last-scan", latestScan ? formatDate(latestScan.timestamp || latestScan.started_at) : "Not yet scanned");
     setText("report-subnet", latestScan && latestScan.subnet || "Not available");
     const state = document.getElementById("report-state");
-    setPill(state, latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral", latestScan ? "✓" : "○");
+    setPill(state, latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
   }
 
   function renderSecurity() {
     const list = document.getElementById("port-findings");
     const empty = document.getElementById("security-empty-state");
     const selected = document.getElementById("security-device").value;
+    const newDevices = devices.filter((device) => device.is_new);
+    document.getElementById("security-new-devices").hidden = newDevices.length === 0;
+    setText("new-device-count", String(newDevices.length));
     const saved = devices.filter((device) => Array.isArray(device.open_ports) && device.open_ports.length);
     let result = selected && securityResults.has(selected)
       ? { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) }
@@ -632,12 +692,17 @@
       list.hidden = true;
       empty.hidden = false;
       ["high-risk-count", "medium-risk-count", "info-risk-count"].forEach((id) => setText(id, "—"));
-      setPill(document.getElementById("security-state"), "Not checked", "neutral", "○");
+      setPill(document.getElementById("security-state"), "Not checked", "neutral");
       return;
     }
     const details = normalizePorts(result.ports).map((port) => ({
       port,
-      ...(PORT_DETAILS[port] || { service: "Unknown service", risk: "Info", icon: "help-circle" }),
+      ...(PORT_DETAILS[port] || {
+        service: "Unknown service",
+        risk: "Info",
+        meaning: "A service is accepting connections on this port. Its purpose depends on the device and its settings.",
+        fix: "Check the device's settings if you don't recognize this service. Disable it if you don't need it.",
+      }),
     }));
     const high = details.filter((item) => item.risk === "High").length;
     const medium = details.filter((item) => item.risk === "Medium").length;
@@ -645,14 +710,19 @@
     setText("high-risk-count", String(high));
     setText("medium-risk-count", String(medium));
     setText("info-risk-count", String(info));
-    setPill(document.getElementById("security-state"), high || medium ? "Review findings" : "All clear", high || medium ? "warn" : "ok", high || medium ? "!" : "✓");
+    setPill(document.getElementById("security-state"), high || medium ? "Review findings" : "All clear", high || medium ? "warn" : "ok");
     empty.hidden = true;
     list.hidden = false;
     list.replaceChildren();
     if (!details.length) {
       const clear = document.createElement("div");
       clear.className = "insight-row insight-ok";
-      clear.innerHTML = `${icon("check-circle")}<span>No common open ports were found on ${escapeHtml(result.name)}.</span>`;
+      const marker = document.createElement("span");
+      marker.className = "insight-symbol";
+      marker.innerHTML = icon("check-circle");
+      const message = document.createElement("span");
+      message.textContent = `No common open ports were found on ${result.name}.`;
+      clear.append(marker, message);
       list.append(clear);
       return;
     }
@@ -660,17 +730,38 @@
     details.forEach((item) => {
       const tone = item.risk === "High" ? "bad" : item.risk === "Medium" ? "warn" : "info";
       const row = document.createElement("article");
-      row.className = `insight-row insight-${tone}`;
+      row.className = `finding-row finding-${tone}`;
       const marker = document.createElement("span");
-      marker.className = "insight-symbol";
-      marker.innerHTML = icon(item.icon);
-      const copy = document.createElement("span");
-      copy.className = "action-copy";
-      const heading = document.createElement("strong");
-      heading.textContent = `${item.service} · Port ${item.port}`;
-      const detail = document.createElement("span");
-      detail.textContent = `${item.risk} risk on ${result.name}`;
-      copy.append(heading, detail);
+      marker.className = `finding-icon finding-icon-${tone}`;
+      marker.innerHTML = icon(tone === "bad" ? "x-circle" : tone === "warn" ? "alert-triangle" : "info-circle");
+      const copy = document.createElement("div");
+      copy.className = "finding-copy";
+      const titleRow = document.createElement("div");
+      titleRow.className = "finding-heading";
+      const title = document.createElement("strong");
+      title.textContent = `${item.service} · Port ${item.port}`;
+      const risk = document.createElement("span");
+      setPill(risk, `${item.risk} risk`, tone);
+      titleRow.append(title, risk);
+      const device = document.createElement("span");
+      device.className = "finding-device";
+      device.textContent = result.name;
+      const detailsPanel = document.createElement("div");
+      detailsPanel.className = "finding-details";
+      [
+        ["What this means", item.meaning],
+        ["How to fix it", item.fix],
+      ].forEach(([label, text]) => {
+        const detail = document.createElement("div");
+        detail.className = "finding-detail";
+        const detailLabel = document.createElement("strong");
+        detailLabel.textContent = label;
+        const description = document.createElement("p");
+        description.textContent = text;
+        detail.append(detailLabel, description);
+        detailsPanel.append(detail);
+      });
+      copy.append(titleRow, device, detailsPanel);
       row.append(marker, copy);
       list.append(row);
     });
@@ -692,11 +783,11 @@
 
   async function startPortScan(ip) {
     if (!ip) {
-      setPill(document.getElementById("security-state"), "Choose a device", "warn", "!");
+      setPill(document.getElementById("security-state"), "Choose a device", "warn");
       return;
     }
     pendingPortScan = ip;
-    setPill(document.getElementById("security-state"), "Checking", "info", "…");
+    setPill(document.getElementById("security-state"), "Checking", "info");
     try {
       const result = await getBridge().scan_device_ports(ip);
       if (!result || !["started", "already_running"].includes(result.status)) {
@@ -704,7 +795,7 @@
       }
     } catch (error) {
       pendingPortScan = null;
-      setPill(document.getElementById("security-state"), "Check failed", "bad", "×");
+      setPill(document.getElementById("security-state"), "Check failed", "bad");
       showActionStatus(error.message, "bad");
     }
   }
@@ -717,7 +808,7 @@
       }
       setScanRunning(true);
     } catch (error) {
-      setConnectionStatus("Scan could not start", "bad", "×");
+      setConnectionStatus("Scan could not start", "bad");
       showActionStatus(error.message, "bad");
     }
   }
@@ -739,7 +830,7 @@
     document.getElementById("scan-button").disabled = running;
     document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !running; });
     if (running) {
-      setConnectionStatus("Scanning local network", "info", "…");
+      setConnectionStatus("Scanning local network", "info");
       setText("scan-progress-label", "Getting ready…");
       document.getElementById("scan-progress-track").setAttribute("aria-valuenow", "0");
       document.getElementById("scan-progress-value").style.width = "0%";
@@ -771,7 +862,7 @@
       renderAll(payload.radar_axes || {});
     }
     const cancelled = Boolean(payload.cancelled);
-    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok", cancelled ? "!" : "✓");
+    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
     setText("scan-progress-label", cancelled ? `Scan stopped · ${devices.length} devices found` : `${devices.length} ${devices.length === 1 ? "device" : "devices"} found`);
   }
 
@@ -779,8 +870,12 @@
     const button = document.getElementById("troubleshoot-button");
     button.disabled = true;
     setResultPanel("Checking your adapter, router, and internet connection…", []);
-    document.querySelectorAll(".troubleshoot-step").forEach((step) => setPill(step.querySelector(".status-pill"), "Checking", "info", "…"));
     try {
+      document.querySelectorAll(".troubleshoot-step").forEach((step) => {
+        step.classList.remove("is-complete", "is-failed", "is-limited");
+        setPill(step.querySelector(".status-pill"), "Checking", "info");
+        setText(`troubleshoot-latency-${step.dataset.hop}`, "— ms");
+      });
       const result = await getBridge().run_troubleshoot();
       if (!result || !["started", "already_running"].includes(result.status)) {
         throw new Error(result && result.message || "The connection check could not start.");
@@ -793,20 +888,32 @@
 
   function handleTroubleshoot(result) {
     const hops = result.hops || {};
-    const statuses = {
-      adapter: hops.adapter && hops.adapter.connected ? "Ready" : "Unreachable",
-      gateway: hops.gateway && hops.gateway.reachable ? "Ready" : "Unreachable",
-      internet: hops.internet && hops.internet.reachable
-        ? hops.dns && !hops.dns.resolved ? "Limited" : "Ready"
-        : "Unreachable",
+    const states = {
+      adapter: {
+        label: hops.adapter && hops.adapter.connected ? "Ready" : "Not ready",
+        latency: null,
+      },
+      gateway: {
+        label: hops.gateway && hops.gateway.reachable ? "Ready" : "Not ready",
+        latency: number(hops.gateway && hops.gateway.avg_latency_ms),
+      },
+      internet: {
+        label: hops.internet && hops.internet.reachable
+          ? hops.dns && !hops.dns.resolved ? "Limited" : "Ready"
+          : "Not ready",
+        latency: number(hops.internet && hops.internet.avg_latency_ms),
+      },
     };
-    Object.keys(statuses).forEach((name) => {
+    Object.keys(states).forEach((name) => {
       const step = document.querySelector(`.troubleshoot-step[data-hop="${name}"]`);
-      const style = statusStyle(statuses[name]);
-      setPill(step && step.querySelector(".status-pill"), statuses[name], style.tone, style.glyph);
+      const state = states[name];
+      const style = statusStyle(state.label);
+      setPill(step && step.querySelector(".status-pill"), state.label, style.tone);
+      setText(`troubleshoot-latency-${name}`, state.latency === null ? "— ms" : `${formatNumber(state.latency)} ms`);
       if (step) {
-        step.classList.toggle("is-complete", statuses[name] === "Ready");
-        step.classList.toggle("is-failed", statuses[name] === "Unreachable");
+        step.classList.toggle("is-complete", state.label === "Ready");
+        step.classList.toggle("is-failed", state.label === "Not ready");
+        step.classList.toggle("is-limited", state.label === "Limited");
       }
     });
     setResultPanel(result.explanation || "Connection check complete.", result.recommended_actions || [], result.verdict_title);
@@ -849,7 +956,7 @@
       }
       setLiveWatchState(true, result.target || target);
     } catch (error) {
-      setPill(document.getElementById("live-watch-state"), "Not running", "bad", "×");
+      setPill(document.getElementById("live-watch-state"), "Not running", "bad");
       showActionStatus(error.message, "bad");
     }
   }
@@ -865,51 +972,82 @@
   }
 
   function setLiveWatchState(running, target) {
+    liveWatchRunning = running;
     document.getElementById("live-watch-start").hidden = running;
     document.getElementById("live-watch-stop").hidden = !running;
     document.getElementById("live-watch-target").disabled = running;
-    setPill(document.getElementById("live-watch-state"), running ? `Watching ${target}` : "Not running", running ? "ok" : "neutral", running ? "●" : "○");
+    setPill(document.getElementById("live-watch-state"), running ? `Watching ${target}` : "Not running", running ? "ok" : "neutral");
   }
 
   function renderLiveTick(tick) {
     setText("live-average", formatNumber(tick.average_latency_ms));
     setText("live-maximum", formatNumber(tick.max_latency_ms));
     setText("live-loss", formatNumber(tick.packet_loss_pct));
-    setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"}`, "ok", "●");
+    if (liveWatchRunning) {
+      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"}`, "ok");
+    }
     renderLiveChart(Array.isArray(tick.samples) ? tick.samples : [tick.sample]);
   }
 
   function renderLiveChart(samples) {
     const target = document.getElementById("live-chart");
-    const values = samples.slice(-30).map(number);
-    if (!values.length) return;
+    const values = (Array.isArray(samples) ? samples : []).slice(-30).map(number);
     const width = 600;
+    const height = 232;
+    const left = 54;
+    const right = 588;
     const top = 18;
-    const bottom = 148;
-    const max = Math.max(50, ...values.filter((value) => value !== null)) * 1.2;
-    const xAt = (index) => values.length <= 1 ? width / 2 : 18 + index * (width - 36) / (values.length - 1);
-    const yAt = (value) => bottom - clamp(value / max, 0, 1) * (bottom - top);
-    let paths = "";
-    let path = "";
+    const bottom = 190;
+    const validValues = values.filter((value) => value !== null);
+    const highest = Math.max(100, ...validValues);
+    const tickSize = highest <= 200 ? 50 : Math.ceil(highest / 4 / 50) * 50;
+    const axisMax = Math.max(150, Math.ceil(highest / tickSize) * tickSize);
+    const xAt = (index) => values.length <= 1
+      ? left + (right - left) / 2
+      : left + index * (right - left) / (values.length - 1);
+    const yAt = (value) => bottom - clamp(value / axisMax, 0, 1) * (bottom - top);
+    const ticks = [];
+    for (let value = 0; value <= axisMax; value += tickSize) ticks.push(value);
+    const grid = ticks.map((value) => {
+      const y = yAt(value);
+      return `<line x1="${left}" y1="${y.toFixed(1)}" x2="${right}" y2="${y.toFixed(1)}" stroke="var(--divider)"></line><text x="${left - 8}" y="${y.toFixed(1)}" fill="var(--text-muted)" font-size="10" text-anchor="end" dominant-baseline="middle">${value} ms</text>`;
+    }).join("");
+    const thresholdY = yAt(100);
+    const segments = [];
+    let segment = [];
+    const validPoints = [];
     values.forEach((value, index) => {
       if (value === null) {
-        if (path) paths += `<path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>`;
-        path = "";
+        if (segment.length) segments.push(segment);
+        segment = [];
       } else {
-        path += `${path ? " L" : "M"} ${xAt(index).toFixed(1)} ${yAt(value).toFixed(1)}`;
+        const point = { x: xAt(index), y: yAt(value), value };
+        segment.push(point);
+        validPoints.push(point);
       }
     });
-    if (path) paths += `<path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>`;
-    const dots = values.map((value, index) => value === null
-      ? `<circle cx="${xAt(index).toFixed(1)}" cy="${bottom}" r="3" fill="var(--bad-solid)"></circle>`
-      : `<circle cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="3.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"><title>${formatNumber(value)} ms</title></circle>`
-    ).join("");
-    const grid = [0, 0.5, 1].map((fraction) => {
-      const y = top + fraction * (bottom - top);
-      return `<line x1="18" y1="${y.toFixed(1)}" x2="${width - 18}" y2="${y.toFixed(1)}" stroke="var(--divider)"></line>`;
+    if (segment.length) segments.push(segment);
+    const areaPaths = segments.filter((points) => points.length > 1).map((points) => {
+      const line = smoothPath(points);
+      const first = points[0];
+      const last = points[points.length - 1];
+      return `<path d="${line} L ${last.x.toFixed(1)} ${bottom} L ${first.x.toFixed(1)} ${bottom} Z" fill="url(#live-watch-gradient)"></path>`;
     }).join("");
-    target.innerHTML = `<svg viewBox="0 0 ${width} 180" role="img" aria-labelledby="live-chart-title" style="display:block;width:100%;height:auto"><title id="live-chart-title">Recent Live Watch response times, up to 30 samples</title>${grid}${paths}${dots}<text x="18" y="170" fill="var(--text-muted)" font-size="11">Older</text><text x="${width - 18}" y="170" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg>`;
-    target.setAttribute("aria-label", "Rolling chart of up to 30 local response-time samples");
+    const linePaths = segments.map((points) =>
+      `<path d="${smoothPath(points)}" fill="none" stroke="#007AFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>`
+    ).join("");
+    const timeoutMarkers = values.map((value, index) => value === null
+      ? `<path d="M ${(xAt(index) - 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) + 4).toFixed(1)} ${(bottom + 4).toFixed(1)} M ${(xAt(index) + 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) - 4).toFixed(1)} ${(bottom + 4).toFixed(1)}" stroke="var(--bad-solid)" stroke-width="2.5" stroke-linecap="round"><title>Timed out</title></path>`
+      : ""
+    ).join("");
+    const newest = validPoints.length ? validPoints[validPoints.length - 1] : null;
+    const newestMarker = newest
+      ? `<circle cx="${newest.x.toFixed(1)}" cy="${newest.y.toFixed(1)}" r="5" fill="#007AFF" stroke="var(--card)" stroke-width="2"><title>${formatNumber(newest.value)} ms</title></circle>`
+      : "";
+    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="live-chart-title" style="display:block;width:100%;height:auto"><title id="live-chart-title">Recent Live Watch response times, up to 30 samples</title><defs><linearGradient id="live-watch-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#007AFF" stop-opacity=".24"></stop><stop offset="100%" stop-color="#007AFF" stop-opacity=".015"></stop></linearGradient></defs>${grid}${areaPaths}${linePaths}<line x1="${left}" y1="${thresholdY.toFixed(1)}" x2="${right}" y2="${thresholdY.toFixed(1)}" stroke="#FF9F0A" stroke-width="1.5" stroke-dasharray="6 5"></line>${timeoutMarkers}${newestMarker}<text x="${left}" y="${height - 4}" fill="var(--text-muted)" font-size="11">Older</text><text x="${right}" y="${height - 4}" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg>`;
+    target.setAttribute("aria-label", values.length
+      ? "Rolling chart of up to 30 local response-time samples"
+      : "Empty Live Watch chart axes. No samples yet.");
   }
 
   async function exportReport(format) {
@@ -919,16 +1057,16 @@
       const result = await getBridge()[format === "pdf" ? "export_pdf" : "export_html"]();
       if (result.status === "saved") {
         status.textContent = `${format.toUpperCase()} report saved to ${result.path}`;
-        setPill(document.getElementById("report-state"), "Report saved", "ok", "✓");
+        setPill(document.getElementById("report-state"), "Report saved", "ok");
       } else if (result.status === "cancelled") {
         status.textContent = "Report export cancelled.";
-        setPill(document.getElementById("report-state"), "Export cancelled", "neutral", "○");
+        setPill(document.getElementById("report-state"), "Export cancelled", "neutral");
       } else {
         throw new Error(result.message || "The report could not be saved.");
       }
     } catch (error) {
       status.textContent = error.message || "The report could not be saved.";
-      setPill(document.getElementById("report-state"), "Export failed", "bad", "×");
+      setPill(document.getElementById("report-state"), "Export failed", "bad");
     }
   }
 
@@ -939,10 +1077,10 @@
       const result = await getBridge().copy_support_summary();
       if (!result || result.status !== "copied") throw new Error(result && result.message || "The summary could not be copied.");
       status.textContent = "Support summary copied to the clipboard.";
-      setPill(document.getElementById("report-state"), "Summary copied", "ok", "✓");
+      setPill(document.getElementById("report-state"), "Summary copied", "ok");
     } catch (error) {
       status.textContent = error.message || "The summary could not be copied.";
-      setPill(document.getElementById("report-state"), "Copy failed", "bad", "×");
+      setPill(document.getElementById("report-state"), "Copy failed", "bad");
     }
   }
 
@@ -982,13 +1120,17 @@
       updateState(state);
     } catch (error) {
       initialized = false;
-      setConnectionStatus("Bridge unavailable", "bad", "×");
+      setConnectionStatus("Bridge unavailable", "bad");
       showActionStatus(error.message || "The local Python bridge could not be reached.");
     }
   }
 
   function setup() {
+    renderLiveChart([]);
     document.getElementById("scan-button").addEventListener("click", startScan);
+    document.addEventListener("click", (event) => {
+      if (event.target.closest("[data-empty-scan]")) startScan();
+    });
     document.getElementById("cancel-scan-button").addEventListener("click", cancelScan);
     document.getElementById("download-report-button").addEventListener("click", () => exportReport("pdf"));
     document.getElementById("export-pdf-button").addEventListener("click", () => exportReport("pdf"));
@@ -996,6 +1138,17 @@
     document.getElementById("copy-summary-button").addEventListener("click", copySupportSummary);
     document.getElementById("device-search").addEventListener("input", renderDevices);
     document.getElementById("device-sort").addEventListener("change", renderDevices);
+    document.querySelectorAll("[data-trend-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        trendMode = button.dataset.trendMode === "previous" ? "previous" : "typical";
+        document.querySelectorAll("[data-trend-mode]").forEach((segment) => {
+          const active = segment === button;
+          segment.classList.toggle("is-active", active);
+          segment.setAttribute("aria-pressed", String(active));
+        });
+        renderTrend();
+      });
+    });
     document.getElementById("live-watch-start").addEventListener("click", startLiveWatch);
     document.getElementById("live-watch-stop").addEventListener("click", stopLiveWatch);
     document.getElementById("troubleshoot-button").addEventListener("click", runTroubleshoot);
@@ -1012,7 +1165,7 @@
     window.addEventListener("blip:scan-complete", (event) => handleScanComplete(event.detail || {}));
     window.addEventListener("blip:scan-error", (event) => {
       setScanRunning(false);
-      setConnectionStatus("Scan failed", "bad", "×");
+      setConnectionStatus("Scan failed", "bad");
       showActionStatus(event.detail && event.detail.message || "The network scan failed.");
     });
     window.addEventListener("blip:troubleshoot-complete", (event) => handleTroubleshoot(event.detail || {}));
@@ -1035,7 +1188,7 @@
     });
     window.addEventListener("blip:port-scan-error", (event) => {
       pendingPortScan = null;
-      setPill(document.getElementById("security-state"), "Check failed", "bad", "×");
+      setPill(document.getElementById("security-state"), "Check failed", "bad");
       showActionStatus(event.detail && event.detail.message || "The device port check failed.");
     });
 
