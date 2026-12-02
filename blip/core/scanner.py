@@ -58,8 +58,22 @@ def get_local_network_info() -> NetworkInfo:
     subnet_mask = "255.255.255.0"
     if psutil is not None:
         for name, addresses in psutil.net_if_addrs().items():
+            interface_is_up = psutil.net_if_stats().get(name)
+            if interface_is_up is not None and not interface_is_up.isup:
+                continue
             for address in addresses:
-                if address.family != socket.AF_INET or address.address.startswith("127."):
+                if address.family != socket.AF_INET:
+                    continue
+                try:
+                    candidate = ipaddress.ip_address(address.address)
+                except ValueError:
+                    continue
+                if (
+                    not isinstance(candidate, ipaddress.IPv4Address)
+                    or candidate.is_loopback
+                    or candidate.is_link_local
+                    or candidate.is_unspecified
+                ):
                     continue
                 detected_ip = address.address
                 interface = name
