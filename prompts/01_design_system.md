@@ -879,3 +879,45 @@ Pattern: **What happened → Why it might be → What to do.** Use an alert bann
 ### 8.7 Final self-check for generated UI code
 
 Before returning code, verify: (1) all colors come from `C`/`RGB`; (2) only one Primary button per view; (3) every status has color + glyph + word; (4) body text ≥ 10 pt, nothing < 9 pt; (5) spacing uses the §3.2 constants; (6) copy comes from `copy.py` and passes §8.1; (7) charts use `style_axes()`; (8) no external icon packs, no `CustomTkinter`, no shadows/gradients/RGBA in Tk.
+
+## 9. Web UI Refinement Tokens & Visual Upgrades (`pywebview`)
+
+### 9.1 Optional Dark Theme (Light Default + Toggle)
+- Default theme on first launch is **Light** (using Section 2 tokens via CSS
+  variables on `:root`).
+- Clicking the sidebar theme toggle applies `[data-theme="dark"]` (persisted in
+  `localStorage`) using the refined LabsAI navy palette:
+  - `--canvas: #070D1D` (deep midnight navy)
+  - `--sidebar-bg: #0A1329` | `--sidebar-active: #16244A`
+  - `--card: #0F1A36` | `--card-inset: #152347`
+  - `--border: #1E2E58` | `--divider: #19274C`
+  - `--text: #F1F5FF` | `--text-secondary: #B9C4E2` | `--text-muted: #7F8DB5`
+  - `--primary: #4F6BFF` | `--primary-soft: rgba(79, 107, 255, 0.16)`
+  - Semantic status pills keep high-contrast translucent dark tints with bright
+    accessible foregrounds (`#34D399` ok, `#FBBF24` warn, `#F87171` bad).
+
+### 9.2 Required Visual & UX Components
+1. **Greeting Header:** `"Here's your network review"` + subtitle + `Last scan` chip +
+   primary `Download Report` (PDF/HTML) button + `?` Help modal trigger.
+2. **5-Axis Radar Chart ("Network Health Summary"):** Pure inline SVG pentagon
+   plotting **Speed**, **Stability**, **Packet Loss**, **Device Health**, and
+   **Security** (0–100% per axis with colored `%` labels outside each vertex,
+   concentric polygon gridlines, translucent blue polygon fill).
+3. **Devices Table Latency Range Bars + Device Type Icons:**
+   - Infer device type (`router`, `laptop`, `phone`, `tv`, `iot`, `unknown`) from
+     `device_role`, `vendor`, and `hostname`; render crisp inline Lucide-style SVGs.
+   - Replace plain latency cells with a compact horizontal **range bar**
+     (healthy green zone vs. slow amber zone + vertical/dot position marker + `42 ms` label).
+4. **Insights Card (Rule-Based Icon Rows):** Outlined circle semantic icons
+   (green/amber/red) + concise plain-English takeaways (e.g., `"Your router is
+   responding great (4 ms)"`, `"Living Room TV is responding slowly"`).
+5. **Clickable Recommended Actions Rows:** Chevron `›` action rows (replacing
+   plain checkboxes) that jump straight to the relevant Device, Troubleshooter,
+   or Security fix detail on click.
+6. **Score Trend Area Chart with Comparison Line:** Smooth SVG area chart with
+   blue gradient fill comparing recent scans against either **Previous Scan** or a
+   **"Typical Home Network" (80/100)** dashed benchmark line, paired with
+   right-hand summary score tiles (`Your Score` vs `Benchmark`).
+7. **Motion & Skeleton Shimmer:** Smooth CSS transitions (`180ms–450ms`), SVG
+   score-ring fill + count-up number animation, gentle card fade-in, and CSS
+   shimmer skeleton placeholders while scanning.

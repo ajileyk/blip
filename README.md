@@ -17,12 +17,14 @@ monitoring real-time performance, and generating actionable diagnostic reports.
 
 ### Core & Usability Features
 - **FR-1:** Detect active local IPv4 address, subnet mask, default gateway,
-  interface, and CIDR network; reject non-private scan targets.
+  interface, and CIDR network (preferring real LAN/Wi-Fi adapters over VPN/virtual
+  adapters); reject non-private scan targets.
 - **FR-2:** Discover local devices with concurrent ICMP checks, Windows ARP
-  lookup, reverse-DNS hostnames, offline MAC OUI vendor lookup, role tags
-  (`This PC`, `Main Router`), and user-assigned custom nicknames.
+  lookup, reverse-DNS hostnames, offline MAC OUI vendor lookup, inferred device
+  types (`router`, `laptop`, `phone`, `tv`, `iot`), role tags (`This PC`,
+  `Main Router`), and user-assigned custom nicknames.
 - **FR-3 / FR-4:** Scan a subnet or selected device and report average latency,
-  maximum latency, and packet loss percentage.
+  maximum latency, packet loss percentage, and visual latency range bars.
 - **FR-5:** Produce actionable HTML and PDF diagnostic reports featuring a
   0–100 Network Health Score, Top 3 Priority Actions, scan-over-scan trend
   comparison, full ping statistics, and a plain-English glossary.
@@ -31,11 +33,14 @@ monitoring real-time performance, and generating actionable diagnostic reports.
   connectivity alerts, firewall tips, and password reminders.
 
 ### Interface, Diagnostics & Reliability Features
-- **FR-7 / FR-8:** Provide sidebar navigation (`Dashboard`, `Devices`,
-  `Ping Test`, `Reports`, `Security`) and embedded Matplotlib latency charts.
-- **FR-9:** Classify devices as Healthy, Slow, or Unreachable with color coding,
-  paired with a 0–100 Health Score and Activity Readiness badges (Video Calls,
-  HD Streaming, Online Gaming, Browsing).
+- **FR-7 / FR-8:** Provide a responsive `pywebview` (Edge WebView2) desktop
+  interface with sidebar navigation (`Dashboard`, `Devices`, `Ping Test`,
+  `Reports`, `Security`), a 5-axis Network Health Radar chart, gradient Score
+  Trend comparison chart, Insights icon rows, and clickable action rows
+  (plus a `--tk` Tkinter fallback UI).
+- **FR-9:** Classify devices as Healthy, Slow, or Unreachable with color +
+  glyph + plain-English badges, a 0–100 Health Score ring, Activity Readiness
+  indicators, and optional Light (default) / Navy Dark theme toggle.
 - **FR-10:** Persist scan sessions, device measurements, known MAC baselines,
   and custom device nicknames in SQLite.
 - **FR-11:** Export styled HTML (Jinja2) and PDF (`fpdf2`) Action Plan reports,
@@ -45,11 +50,11 @@ monitoring real-time performance, and generating actionable diagnostic reports.
   (adapter check, gateway ping, hardcoded external reachability probe + DNS
   lookup) with plain-English fault isolation.
 - **FR-14:** Provide a built-in **"What do these numbers mean?"** plain-English
-  metric decoder and tooltips.
+  metric decoder modal and column tooltips.
 - **FR-15:** Support real-time **"Live Watch"** continuous ping monitoring with
-  a rolling Matplotlib latency chart.
-- **FR-16:** Display live scan progress (`X / N hosts`), mid-scan cancellation,
-  and threshold alert banners for high latency or packet loss.
+  a rolling latency chart.
+- **FR-16:** Display live scan progress (`X / N hosts`), skeleton loading
+  shimmer, mid-scan cancellation, and threshold alert banners.
 
 ### Non-functional requirements
 
@@ -58,12 +63,11 @@ monitoring real-time performance, and generating actionable diagnostic reports.
 - Subnet and port scanning remain strictly restricted to private/local IPv4
   subnets and hosts (with only a hardcoded single-host connectivity/DNS probe
   for the 3-hop ISP troubleshooter).
-- Network operations run in background threads with `root.after()` UI updates so
-  the Tkinter interface never freezes.
-- Runs on **Windows 11 with Python 3.11+** without
+- Network operations run in background threads so the UI stays responsive and
+  all frontend assets (icons, charts, styles) work 100% offline.
+- Runs on **Windows 11 with Python 3.11+ (tested on 3.12–3.13)** without
   requiring administrator privileges (falls back from `icmplib` to Windows
   `ping.exe` when raw ICMP permissions are restricted).
-- Offline OUI vendor lookup works without an active internet connection.
 
 ## Setup
 
