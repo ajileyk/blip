@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 
 class DatabaseManager:
@@ -20,9 +21,18 @@ class DatabaseManager:
         connection.row_factory = sqlite3.Row
         return connection
 
+    @contextmanager
+    def _session(self) -> Iterator[sqlite3.Connection]:
+        connection = self.connect()
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
     def initialize(self) -> None:
         """Create the current schema, including upgrades from the starter schema."""
-        with self.connect() as connection:
+        with self._session() as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS scans (
@@ -113,7 +123,7 @@ class DatabaseManager:
         self.initialize()
         identifier = scan_id or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
         timestamp = datetime.now(timezone.utc).isoformat()
-        with self.connect() as connection:
+        with self._session() as connection:
             cursor = connection.execute(
                 "INSERT INTO scans "
                 "(scan_id, timestamp, subnet, duration_sec, started_at, network, "
@@ -166,7 +176,7 @@ class DatabaseManager:
     def scan_history(self, limit: int = 20) -> list[dict[str, object]]:
         """Return recent sessions and their devices for the GUI and reports."""
         self.initialize()
-        with self.connect() as connection:
+        with self._session() as connection:
             scans = connection.execute(
                 "SELECT * FROM scans ORDER BY COALESCE(timestamp, started_at) DESC LIMIT ?",
                 (max(1, limit),),
@@ -191,7 +201,7 @@ class DatabaseManager:
     def get_known_macs(self) -> set[str]:
         """Return MAC addresses with a persisted device profile."""
         self.initialize()
-        with self.connect() as connection:
+        with self._session() as connection:
             rows = connection.execute(
                 "SELECT mac_address FROM device_profiles"
             ).fetchall()
@@ -200,7 +210,7 @@ class DatabaseManager:
     def get_nicknames(self) -> dict[str, str]:
         """Return saved non-empty nicknames keyed by normalized MAC address."""
         self.initialize()
-        with self.connect() as connection:
+        with self._session() as connection:
             rows = connection.execute(
                 "SELECT mac_address, nickname FROM device_profiles "
                 "WHERE nickname IS NOT NULL AND nickname != ''"
@@ -215,7 +225,7 @@ class DatabaseManager:
         self.initialize()
         mac = self._normalize_mac(mac_address)
         timestamp = datetime.now(timezone.utc).isoformat()
-        with self.connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 """
                 INSERT INTO device_profiles (mac_address, nickname, first_seen, last_seen)
@@ -232,7 +242,7 @@ class DatabaseManager:
     ) -> None:
         """Update first/last-seen profiles while preserving saved nicknames."""
         self.initialize()
-        with self.connect() as connection:
+        with self._session() as connection:
             for device in devices:
                 raw_mac = device.get("mac_address")
                 if raw_mac is None:
@@ -281,7 +291,7 @@ class DatabaseManager:
             ORDER BY COALESCE(s.timestamp, s.started_at) DESC, s.id DESC
             LIMIT 1
         """
-        with self.connect() as connection:
+        with self._session() as connection:
             row = connection.execute(query, parameters).fetchone()
             return dict(row) if row is not None else None
 

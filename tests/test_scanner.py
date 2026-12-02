@@ -161,9 +161,26 @@ def test_ping_host_falls_back_to_windows_ping_after_permission_error(monkeypatch
     )
 
 
-def test_scan_ports_rejects_public_ip() -> None:
+def test_ping_host_returns_none_on_windows_unreachable_exit_zero(monkeypatch) -> None:
+    def icmp_ping(*_args, **_kwargs):
+        raise PermissionError("ICMP requires permission")
+
+    def run(_command, **_kwargs):
+        return SimpleNamespace(
+            returncode=0,
+            stdout="Reply from 192.168.1.1: Destination host unreachable.",
+        )
+
+    monkeypatch.setattr(scanner, "icmp_ping", icmp_ping)
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+
+    assert scanner.ping_host("192.168.1.99", timeout=0.25) is None
+
+
+@pytest.mark.parametrize("target", ["8.8.8.8", "127.0.0.1", "169.254.10.20"])
+def test_scan_ports_rejects_non_private_lan_ip(target: str) -> None:
     with pytest.raises(ValueError, match="private IPv4"):
-        scanner.scan_ports("8.8.8.8")
+        scanner.scan_ports(target)
 
 
 @pytest.mark.parametrize(

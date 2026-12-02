@@ -8,7 +8,6 @@ import re
 import socket
 import subprocess
 import threading
-import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -158,7 +157,6 @@ def get_local_network_info() -> NetworkInfo:
 
 def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
     command = ["ping", "-n", "1", "-w", str(max(1, int(timeout * 1000))), ip_address]
-    started = time.perf_counter()
     try:
         result = subprocess.run(
             command,
@@ -172,8 +170,13 @@ def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
         return None
     if result.returncode != 0:
         return None
+    lowered = result.stdout.casefold()
+    if "unreachable" in lowered or "timed out" in lowered or "100% loss" in lowered:
+        return None
     match = re.search(r"time[=<]\s*(\d+(?:\.\d+)?)\s*ms", result.stdout, re.IGNORECASE)
-    return float(match.group(1)) if match else (time.perf_counter() - started) * 1000
+    if match is None:
+        match = re.search(r"[=<]\s*(\d+(?:\.\d+)?)\s*ms", result.stdout, re.IGNORECASE)
+    return float(match.group(1)) if match else None
 
 
 def ping_host(ip_address: str, timeout: float = 1.0) -> Optional[float]:
@@ -334,7 +337,14 @@ def scan_ports(
         address = ipaddress.ip_address(ip_address)
     except ValueError as exc:
         raise ValueError(f"Invalid IP address: {ip_address}") from exc
-    if not isinstance(address, ipaddress.IPv4Address) or not address.is_private:
+    if (
+        not isinstance(address, ipaddress.IPv4Address)
+        or not address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+    ):
         raise ValueError("Port scans are restricted to private IPv4 hosts.")
     selected_ports = ports or [21, 22, 23, 53, 80, 135, 139, 443, 445, 3389, 8080]
 
