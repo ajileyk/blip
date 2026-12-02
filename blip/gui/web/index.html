@@ -1,0 +1,956 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#F2F2F7">
+    <title>BLIP Network Monitor</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <svg class="icon-library" aria-hidden="true">
+      <symbol id="icon-dashboard" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="8" height="8" rx="1.5"></rect>
+        <rect x="13" y="3" width="8" height="5" rx="1.5"></rect>
+        <rect x="13" y="10" width="8" height="11" rx="1.5"></rect>
+        <rect x="3" y="13" width="8" height="8" rx="1.5"></rect>
+      </symbol>
+      <symbol id="icon-devices" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="13" height="12" rx="2"></rect>
+        <path d="M7 20h5m-2.5-4v4"></path>
+        <rect x="17" y="8" width="4" height="12" rx="1.5"></rect>
+      </symbol>
+      <symbol id="icon-ping" viewBox="0 0 24 24">
+        <path d="M3 12h4l3-7 4 14 3-7h4"></path>
+      </symbol>
+      <symbol id="icon-reports" viewBox="0 0 24 24">
+        <path d="M6 3h8l4 4v14H6z"></path>
+        <path d="M14 3v5h5M9 12h6m-6 4h6"></path>
+      </symbol>
+      <symbol id="icon-security" viewBox="0 0 24 24">
+        <path d="M12 3 20 6v5c0 5-3.4 8.3-8 10-4.6-1.7-8-5-8-10V6z"></path>
+        <path d="m9 12 2 2 4-4"></path>
+      </symbol>
+      <symbol id="icon-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4"></circle>
+        <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path>
+      </symbol>
+      <symbol id="icon-moon" viewBox="0 0 24 24">
+        <path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"></path>
+      </symbol>
+      <symbol id="icon-help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M9.6 9a2.5 2.5 0 1 1 4.4 1.6c-1.1 1.1-2 1.4-2 3"></path>
+        <path d="M12 17h.01"></path>
+      </symbol>
+      <symbol id="icon-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 11v5m0-8h.01"></path>
+      </symbol>
+      <symbol id="icon-download" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 20h16"></path>
+      </symbol>
+      <symbol id="icon-scan" viewBox="0 0 24 24">
+        <path d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"></path>
+        <circle cx="12" cy="12" r="3"></circle>
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path d="m6 6 12 12M18 6 6 18"></path>
+      </symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6"></path>
+      </symbol>
+      <symbol id="icon-alert" viewBox="0 0 24 24">
+        <path d="M10.3 4.2 2.8 17.1A2 2 0 0 0 4.5 20h15a2 2 0 0 0 1.7-2.9L13.7 4.2a2 2 0 0 0-3.4 0Z"></path>
+        <path d="M12 9v4m0 3h.01"></path>
+      </symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="m8 12 2.5 2.5L16 9"></path>
+      </symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 7v5l3 2"></path>
+      </symbol>
+      <symbol id="icon-router" viewBox="0 0 24 24">
+        <path d="M5 10 3 5m16 5 2-5"></path>
+        <rect x="3" y="10" width="18" height="10" rx="2"></rect>
+        <path d="M7 15h.01M11 15h.01M15 15h.01"></path>
+      </symbol>
+      <symbol id="icon-laptop" viewBox="0 0 24 24">
+        <rect x="5" y="4" width="14" height="12" rx="1.5"></rect>
+        <path d="M3 20h18l-2-4H5z"></path>
+      </symbol>
+      <symbol id="icon-phone" viewBox="0 0 24 24">
+        <rect x="7" y="2.5" width="10" height="19" rx="2"></rect>
+        <path d="M11 18.5h2"></path>
+      </symbol>
+      <symbol id="icon-tv" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="13" rx="2"></rect>
+        <path d="m8 22 4-4 4 4"></path>
+      </symbol>
+      <symbol id="icon-iot" viewBox="0 0 24 24">
+        <rect x="5" y="5" width="14" height="14" rx="3"></rect>
+        <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"></path>
+        <circle cx="12" cy="12" r="2"></circle>
+      </symbol>
+    </svg>
+
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#dashboard" aria-label="BLIP Network Monitor home" data-page-target="dashboard">
+          <span class="brand-mark" aria-hidden="true">B</span>
+          <span class="brand-copy">
+            <strong>BLIP</strong>
+            <span>Network Monitor</span>
+          </span>
+        </a>
+
+        <nav class="primary-nav" aria-label="Primary navigation">
+          <button class="nav-link is-active" type="button" data-page-target="dashboard" aria-current="page" aria-label="Dashboard">
+            <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
+            <span>Dashboard</span>
+          </button>
+          <button class="nav-link" type="button" data-page-target="devices" aria-label="Devices">
+            <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
+            <span>Devices</span>
+          </button>
+          <button class="nav-link" type="button" data-page-target="ping-test" aria-label="Live Watch">
+            <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+            <span>Live Watch</span>
+          </button>
+          <button class="nav-link" type="button" data-page-target="reports" aria-label="Reports">
+            <svg class="icon" aria-hidden="true"><use href="#icon-reports"></use></svg>
+            <span>Reports</span>
+          </button>
+          <button class="nav-link" type="button" data-page-target="security" aria-label="Security">
+            <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+            <span>Security</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <button
+            class="theme-toggle"
+            id="theme-toggle"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-label="Switch to dark theme"
+          >
+            <svg class="icon theme-icon-light" aria-hidden="true"><use href="#icon-sun"></use></svg>
+            <svg class="icon theme-icon-dark" aria-hidden="true"><use href="#icon-moon"></use></svg>
+            <span id="theme-label">Dark theme</span>
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </button>
+          <div class="local-status">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Local only</span>
+          </div>
+        </div>
+      </aside>
+
+      <div class="app-main">
+        <header class="topbar">
+          <div class="topbar-copy">
+            <h1>Here's your network review</h1>
+            <div class="header-meta">
+              <span class="meta-chip">
+                <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>
+                <span id="last-scan">Last scan: Not yet scanned</span>
+              </span>
+              <span class="status-pill status-neutral" id="connection-status">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span>Ready to scan</span>
+              </span>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button class="button button-primary" id="scan-button" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-scan"></use></svg>
+              <span>Scan network</span>
+            </button>
+            <button class="button button-secondary" id="cancel-scan-button" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+              <span>Cancel</span>
+            </button>
+            <button class="button button-secondary" id="download-report-button" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+              <span>Download Report</span>
+            </button>
+            <button
+              class="help-trigger"
+              id="help-open-button"
+              type="button"
+              aria-label="Help: what do these numbers mean?"
+              aria-haspopup="dialog"
+              aria-controls="help-modal"
+            >?</button>
+          </div>
+        </header>
+
+        <section class="scan-progress" id="scan-progress" aria-live="polite" hidden>
+          <div class="progress-copy">
+            <span class="progress-title">Scanning your local network</span>
+            <span id="scan-progress-label">Getting ready…</span>
+          </div>
+          <div
+            class="progress-track"
+            id="scan-progress-track"
+            role="progressbar"
+            aria-label="Network scan progress"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <span class="progress-value" id="scan-progress-value"></span>
+          </div>
+        </section>
+
+        <section class="alert-banner" id="network-alert" role="status" hidden>
+          <span class="alert-icon" aria-hidden="true">
+            <svg class="icon"><use href="#icon-alert"></use></svg>
+          </span>
+          <div class="alert-copy">
+            <strong id="network-alert-title">Connection needs a closer look</strong>
+            <p id="network-alert-message">Some devices are responding slowly or losing network checks.</p>
+          </div>
+          <button class="text-button alert-dismiss" type="button" data-dismiss-alert>
+            Dismiss
+          </button>
+        </section>
+
+        <main class="page-content" id="main-content">
+          <section class="page-section" id="page-dashboard" data-page="dashboard" aria-labelledby="dashboard-title">
+            <div class="page-heading">
+              <div>
+                <h2 id="dashboard-title">Network health</h2>
+              </div>
+              <span class="status-pill status-neutral">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span id="dashboard-scan-state">No scan yet</span>
+              </span>
+            </div>
+
+            <div class="dashboard-grid">
+              <section class="card score-card" aria-labelledby="health-score-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="health-score-title">Your network score</h3>
+                  </div>
+                  <span class="status-pill status-neutral">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span>Not checked</span>
+                  </span>
+                </div>
+                <div class="score-overview">
+                  <div class="score-value" aria-label="No network health score yet">
+                    <span class="score-ring-wrap">
+                      <svg
+                        viewBox="0 0 120 120"
+                        role="img"
+                        aria-label="Network health score ring"
+                      >
+                        <circle cx="60" cy="60" r="52" fill="none" stroke="var(--track)" stroke-width="10"></circle>
+                        <circle
+                          id="health-ring-progress"
+                          cx="60"
+                          cy="60"
+                          r="52"
+                          fill="none"
+                          stroke="var(--primary)"
+                          stroke-width="10"
+                          stroke-linecap="round"
+                          stroke-dasharray="326.73"
+                          stroke-dashoffset="326.73"
+                          transform="rotate(-90 60 60)"
+                        ></circle>
+                      </svg>
+                      <strong id="health-score">—</strong>
+                    </span>
+                    <span>/ 100</span>
+                  </div>
+                  <div class="score-message">
+                    <strong id="health-label">Ready when you are</strong>
+                    <p>Run a scan to measure response times, stability, and device health.</p>
+                  </div>
+                </div>
+                <div class="summary-metrics" aria-label="Network summary metrics">
+                  <div class="summary-metric">
+                    <span>Devices</span>
+                    <strong id="summary-device-count">—</strong>
+                  </div>
+                  <div class="summary-metric">
+                    <span>Avg. latency</span>
+                    <strong id="summary-latency">—</strong>
+                  </div>
+                  <div class="summary-metric">
+                    <span>Packet loss</span>
+                    <strong id="summary-packet-loss">—</strong>
+                  </div>
+                </div>
+                <div class="readiness-heading">
+                  <h4>Activity readiness</h4>
+                </div>
+                <div class="readiness-grid">
+                  <div class="readiness-tile">
+                    <span class="readiness-name">Video calls</span>
+                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span>
+                  </div>
+                  <div class="readiness-tile">
+                    <span class="readiness-name">Online gaming</span>
+                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span>
+                  </div>
+                  <div class="readiness-tile">
+                    <span class="readiness-name">HD streaming</span>
+                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span>
+                  </div>
+                  <div class="readiness-tile">
+                    <span class="readiness-name">Web browsing</span>
+                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card radar-card" aria-labelledby="radar-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="radar-title">Network Health Summary</h3>
+                  </div>
+                  <button class="icon-button" type="button" aria-label="Help with network health summary" data-help-open>
+                    <svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg>
+                  </button>
+                </div>
+                <div class="radar-chart-well" id="radar-chart" role="group" aria-label="Empty five-axis network health radar chart">
+                  <span class="chart-placeholder-icon" aria-hidden="true">
+                    <svg class="icon"><use href="#icon-dashboard"></use></svg>
+                  </span>
+                  <p>Radar scores appear after a scan.</p>
+                </div>
+                <div class="radar-axis-list" id="radar-axis-list" aria-label="Radar axis scores">
+                  <div class="radar-axis-row" data-axis="speed"><span>Speed</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="stability"><span>Stability</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="packet_loss"><span>Packet loss</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="device_health"><span>Device health</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                  <div class="radar-axis-row" data-axis="security"><span>Security</span><span class="radar-axis-track"><i></i></span><strong>—%</strong></div>
+                </div>
+              </section>
+
+              <section class="card insights-card" aria-labelledby="insights-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="insights-title">Insights</h3>
+                  </div>
+                  <span class="status-pill status-neutral">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span>Waiting for scan</span>
+                  </span>
+                </div>
+                <div class="empty-state-stage insights-empty-stage" id="insights-empty-state">
+                  <ul class="empty-placeholder-rows" aria-hidden="true">
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span></li>
+                  </ul>
+                  <div class="empty-state-overlay">
+                    <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <strong>Insights appear after a scan</strong>
+                    <span>Get concise findings about your local network.</span>
+                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                  </div>
+                </div>
+                <ul class="insight-list" id="insights-list" hidden>
+                  <li class="insight-row insight-neutral">
+                    <span class="insight-symbol" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <span>Network insights will appear after a scan.</span>
+                  </li>
+                </ul>
+              </section>
+
+              <section class="card trend-card" aria-labelledby="trend-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="trend-title">Health score trend</h3>
+                  </div>
+                </div>
+                <div class="segmented-control" role="group" aria-label="Trend comparison">
+                  <button class="segment-button is-active" type="button" data-trend-mode="typical" aria-pressed="true">Typical home</button>
+                  <button class="segment-button" type="button" data-trend-mode="previous" aria-pressed="false">Previous scan</button>
+                </div>
+                <div
+                  class="chart-placeholder trend-placeholder"
+                  id="trend-chart"
+                  role="group"
+                  aria-label="Score trend chart will appear after a scan"
+                >
+                  <span class="chart-placeholder-icon" aria-hidden="true">
+                    <svg class="icon"><use href="#icon-clock"></use></svg>
+                  </span>
+                  <p>Your scan history will appear here.</p>
+                </div>
+                <div class="trend-legend">
+                  <span><i class="legend-dot legend-your-score"></i>Your score</span>
+                  <span><i class="legend-dot legend-benchmark"></i><span id="trend-comparison-label">Typical home network: 80</span></span>
+                </div>
+              </section>
+
+              <section class="card actions-card" aria-labelledby="actions-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="actions-title">Recommended actions</h3>
+                  </div>
+                </div>
+                <div class="empty-state-stage actions-empty-stage" id="actions-empty-state">
+                  <ul class="empty-placeholder-rows" aria-hidden="true">
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                    <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-chevron"></span></li>
+                  </ul>
+                  <div class="empty-state-overlay">
+                    <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-scan"></use></svg></span>
+                    <strong>Actions follow your scan</strong>
+                    <span>Recommendations are based on local network results.</span>
+                    <button class="button button-primary" type="button" data-empty-scan>Scan network</button>
+                  </div>
+                </div>
+                <div class="action-list" id="recommended-actions" hidden>
+                  <button class="action-row" type="button" data-page-target="devices">
+                    <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <span class="action-copy">
+                      <strong>See what's connected</strong>
+                      <span>Review the devices on your local network.</span>
+                    </span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                  <button class="action-row" type="button" data-page-target="ping-test">
+                    <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <span class="action-copy">
+                      <strong>Check your connection</strong>
+                      <span>Run a guided check of your adapter, router, and internet.</span>
+                    </span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                  <button class="action-row" type="button" data-page-target="security">
+                    <span class="action-icon action-icon-info" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <span class="action-copy">
+                      <strong>Review device security</strong>
+                      <span>Check common services on devices you select.</span>
+                    </span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                </div>
+              </section>
+
+              <div class="skeleton-grid" data-skeleton hidden aria-hidden="true">
+                <div class="skeleton skeleton-heading"></div>
+                <div class="skeleton skeleton-line"></div>
+                <div class="skeleton skeleton-line skeleton-line-short"></div>
+                <div class="skeleton skeleton-block"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="page-section" id="page-devices" data-page="devices" aria-labelledby="devices-title" hidden>
+            <div class="page-heading">
+              <div>
+                <h2 id="devices-title">Devices</h2>
+                <p class="section-description">See what's connected and how quickly each device responds.</p>
+              </div>
+              <span class="status-pill status-neutral">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span id="device-count">No scan yet</span>
+              </span>
+            </div>
+            <section class="card devices-card" aria-label="Connected devices">
+              <div class="table-toolbar">
+                <label class="search-field">
+                  <span class="sr-only">Search devices</span>
+                  <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
+                  <input id="device-search" type="search" placeholder="Search devices" autocomplete="off">
+                </label>
+                <label class="sort-field">
+                  <span class="sr-only">Sort devices</span>
+                  <select id="device-sort">
+                    <option value="ip_address">Sort: IP address</option>
+                    <option value="hostname">Sort: Name</option>
+                    <option value="avg_latency_ms">Sort: Avg latency</option>
+                    <option value="packet_loss_pct">Sort: Packet loss</option>
+                  </select>
+                </label>
+              </div>
+              <div class="table-scroll">
+                <table class="devices-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Device</th>
+                      <th scope="col">IP address</th>
+                      <th scope="col">MAC address</th>
+                      <th scope="col">Latency range</th>
+                      <th scope="col">Avg latency</th>
+                      <th scope="col">Max latency</th>
+                      <th scope="col">Packet loss</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="device-rows">
+                    <tr class="empty-table-row">
+                      <td colspan="8">
+                        <div class="empty-state-stage devices-empty-stage">
+                          <div class="device-placeholder-rows" aria-hidden="true">
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                          </div>
+                          <div class="empty-state-overlay">
+                            <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
+                            <strong>Your devices appear after a scan</strong>
+                            <span>Scan your local network to view connected devices.</span>
+                            <button class="button button-primary button-empty-scan" type="button" data-empty-scan>Scan network</button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <template id="device-row-template">
+                <tr>
+                  <td>
+                    <div class="device-identity">
+                      <span class="device-type-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
+                      <span class="device-name">Device name</span>
+                      <span class="new-device-badge" hidden>NEW</span>
+                    </div>
+                  </td>
+                  <td class="numeric-cell">192.168.1.2</td>
+                  <td class="mono-cell">00:00:00:00:00:00</td>
+                  <td>
+                    <div class="latency-range" role="img" aria-label="Latency range: 42 milliseconds">
+                      <span class="latency-range-track">
+                        <span class="latency-healthy-zone"></span>
+                        <span class="latency-slow-zone"></span>
+                        <span class="latency-bad-zone"></span>
+                        <span class="latency-range-marker"></span>
+                      </span>
+                      <span class="latency-range-label">42 ms</span>
+                    </div>
+                  </td>
+                  <td class="numeric-cell">42 ms</td>
+                  <td class="numeric-cell">57 ms</td>
+                  <td class="numeric-cell">0%</td>
+                  <td>
+                    <span class="status-pill status-ok"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Healthy</span></span>
+                  </td>
+                </tr>
+              </template>
+            </section>
+          </section>
+
+          <section class="page-section" id="page-ping-test" data-page="ping-test" aria-labelledby="ping-title" hidden>
+            <div class="page-heading">
+              <div>
+                <h2 id="ping-title">Live Watch</h2>
+              </div>
+              <span class="status-pill status-neutral" id="live-watch-state">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span>Not running</span>
+              </span>
+            </div>
+            <div class="two-column-grid">
+              <section class="card live-watch-card" aria-labelledby="live-watch-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="live-watch-title">Choose a device to monitor</h3>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="live-watch-target">Local device</label>
+                  <select id="live-watch-target">
+                    <option value="">Select a scanned device</option>
+                  </select>
+                  <button class="button button-secondary" id="live-watch-start" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+                    <span>Start</span>
+                  </button>
+                  <button class="button button-secondary" id="live-watch-stop" type="button" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+                    <span>Stop</span>
+                  </button>
+                </div>
+                <div class="metric-grid">
+                  <div class="metric-tile">
+                    <span class="metric-label">Live average</span>
+                    <strong id="live-average">—</strong>
+                    <span class="metric-unit">ms</span>
+                  </div>
+                  <div class="metric-tile">
+                    <span class="metric-label">Live maximum</span>
+                    <strong id="live-maximum">—</strong>
+                    <span class="metric-unit">ms</span>
+                  </div>
+                  <div class="metric-tile">
+                    <span class="metric-label">Packet loss</span>
+                    <strong id="live-loss">—</strong>
+                    <span class="metric-unit">%</span>
+                  </div>
+                </div>
+                <div class="chart-placeholder live-chart-placeholder" id="live-chart" role="group" aria-label="Empty Live Watch chart axes. No samples yet.">
+                  <span class="chart-placeholder-icon" aria-hidden="true">
+                    <svg class="icon"><use href="#icon-ping"></use></svg>
+                  </span>
+                  <p>Start Live Watch to see recent response times.</p>
+                </div>
+                <div class="status-pill status-neutral metric-footnote">
+                  <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                  <span>Live samples stay on this device</span>
+                </div>
+              </section>
+
+              <section class="card troubleshoot-card" aria-labelledby="troubleshoot-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="troubleshoot-title">Check my connection</h3>
+                  </div>
+                  <button class="button button-secondary" id="troubleshoot-button" type="button">
+                    <span>Check my connection</span>
+                  </button>
+                </div>
+                <p class="card-description">BLIP checks your adapter, router, and a fixed internet endpoint to help find where a connection issue starts.</p>
+                <ol class="troubleshoot-steps">
+                  <li class="troubleshoot-step" data-hop="adapter">
+                    <span class="step-marker">1</span>
+                    <span class="step-copy"><strong>Your Wi-Fi</strong><span>Check that this device is connected.</span></span>
+                    <span class="step-result"><span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span><span class="step-latency" id="troubleshoot-latency-adapter">— ms</span></span>
+                  </li>
+                  <li class="troubleshoot-step" data-hop="gateway">
+                    <span class="step-marker">2</span>
+                    <span class="step-copy"><strong>Your router</strong><span>Check whether your gateway responds.</span></span>
+                    <span class="step-result"><span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span><span class="step-latency" id="troubleshoot-latency-gateway">— ms</span></span>
+                  </li>
+                  <li class="troubleshoot-step" data-hop="internet">
+                    <span class="step-marker">3</span>
+                    <span class="step-copy"><strong>Internet (ISP)</strong><span>Check the fixed internet and DNS endpoints.</span></span>
+                    <span class="step-result"><span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Not checked</span></span><span class="step-latency" id="troubleshoot-latency-internet">— ms</span></span>
+                  </li>
+                </ol>
+                <div class="result-panel" id="troubleshoot-result" aria-live="polite">
+                  <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Ready to check</span></span>
+                  <p>Your results and next steps will appear here.</p>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <section class="page-section" id="page-reports" data-page="reports" aria-labelledby="reports-title" hidden>
+            <div class="page-heading">
+              <div>
+                <h2 id="reports-title">Reports</h2>
+              </div>
+              <span class="status-pill status-neutral" id="report-state">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span>No report yet</span>
+              </span>
+            </div>
+            <div class="reports-grid">
+              <section class="card report-preview-card" aria-labelledby="report-preview-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="report-preview-title">Report preview</h3>
+                  </div>
+                  <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Waiting for scan</span></span>
+                </div>
+                <div class="report-preview">
+                  <div class="report-preview-brand">
+                    <span class="brand-mark brand-mark-small" aria-hidden="true">B</span>
+                    <span><strong>BLIP Network Report</strong><small>Local network overview</small></span>
+                  </div>
+                  <dl class="report-summary-list">
+                    <div><dt>Network health</dt><dd id="report-health">— / 100</dd></div>
+                    <div><dt>Devices found</dt><dd id="report-device-count">—</dd></div>
+                    <div><dt>Last scan</dt><dd id="report-last-scan">Not yet scanned</dd></div>
+                    <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
+                  </dl>
+                  <div class="report-preview-note">
+                    <span class="status-pill status-neutral"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Preview will update after a scan</span></span>
+                  </div>
+                </div>
+              </section>
+              <section class="card export-card" aria-labelledby="export-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="export-title">Export a report</h3>
+                  </div>
+                </div>
+                <p class="card-description">Choose a file format or copy a plain-text summary for support.</p>
+                <div class="export-actions">
+                  <button class="action-row export-action" id="export-pdf-button" type="button">
+                    <span class="export-file-icon">PDF</span>
+                    <span class="action-copy"><strong>Export PDF</strong><span>A print-ready report with your scan summary.</span></span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                  <button class="action-row export-action" id="export-html-button" type="button">
+                    <span class="export-file-icon">HTML</span>
+                    <span class="action-copy"><strong>Export HTML</strong><span>An offline report you can open in a browser.</span></span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                  <button class="action-row export-action" id="copy-summary-button" type="button">
+                    <span class="export-file-icon export-copy-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                    <span class="action-copy"><strong>Copy summary</strong><span>Copy a plain-text overview to your clipboard.</span></span>
+                    <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                  </button>
+                </div>
+                <p class="export-status" id="export-status" role="status" aria-live="polite">Reports are created locally on this device.</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="page-section" id="page-security" data-page="security" aria-labelledby="security-title" hidden>
+            <div class="page-heading">
+              <div>
+                <h2 id="security-title">Security</h2>
+                <p class="section-description">Review common services accepting connections on a device you choose.</p>
+              </div>
+              <button class="button button-secondary" id="security-check-button" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+                <span>Check security</span>
+              </button>
+            </div>
+            <div class="security-grid">
+              <section class="inset-alert security-new-devices" id="security-new-devices" aria-live="polite" hidden>
+                <span class="inset-alert-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
+                <div class="inset-alert-copy">
+                  <strong><span id="new-device-count">0</span> new devices</strong>
+                  <span>Confirm each device belongs on your network.</span>
+                </div>
+                <button class="action-row inset-alert-action" type="button" data-page-target="devices">
+                  <span class="action-copy"><strong>Review devices</strong></span>
+                  <svg class="icon action-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                </button>
+              </section>
+              <section class="card security-summary-card" aria-labelledby="security-summary-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="security-summary-title">Security overview</h3>
+                  </div>
+                  <span class="status-pill status-neutral" id="security-state">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span>Not checked</span>
+                  </span>
+                </div>
+                <p class="card-description">A port is a network service door. Only scan devices on your private local network, and review services you don't recognize.</p>
+                <div class="risk-count-grid">
+                  <div class="risk-count risk-count-high">
+                    <span class="risk-count-value" id="high-risk-count">—</span>
+                    <span class="status-pill status-bad"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-alert"></use></svg></span><span>High risk</span></span>
+                  </div>
+                  <div class="risk-count risk-count-medium">
+                    <span class="risk-count-value" id="medium-risk-count">—</span>
+                    <span class="status-pill status-warn"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-alert"></use></svg></span><span>Worth reviewing</span></span>
+                  </div>
+                  <div class="risk-count risk-count-info">
+                    <span class="risk-count-value" id="info-risk-count">—</span>
+                    <span class="status-pill status-info"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span><span>Good to know</span></span>
+                  </div>
+                </div>
+              </section>
+              <section class="card port-findings-card" aria-labelledby="port-findings-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="port-findings-title">Device port findings</h3>
+                  </div>
+                  <label class="sort-field">
+                    <span class="sr-only">Choose device for port check</span>
+                    <select id="security-device">
+                      <option value="">Choose a device</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="empty-state compact-empty" id="security-empty-state">
+                  <span class="empty-state-icon" aria-hidden="true">
+                    <svg class="icon"><use href="#icon-security"></use></svg>
+                  </span>
+                  <strong>No security check yet</strong>
+                  <span>Run a check on a selected local device to see its open ports.</span>
+                </div>
+                <div class="port-findings-list" id="port-findings" hidden></div>
+              </section>
+              <section class="card security-guidance-card" aria-labelledby="security-guidance-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="security-guidance-title">A few safe habits</h3>
+                  </div>
+                </div>
+                <ul class="guidance-list">
+                  <li><span class="guidance-check" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Keep your router firewall enabled.</span></li>
+                  <li><span class="guidance-check" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Use unique passwords for device accounts.</span></li>
+                  <li><span class="guidance-check" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Turn off services you don't recognize or use.</span></li>
+                </ul>
+              </section>
+            </div>
+          </section>
+        </main>
+
+        <footer class="app-footer">
+          <span>Scans are limited to your private network.</span>
+        </footer>
+      </div>
+    </div>
+
+    <dialog class="help-modal" id="help-modal" aria-labelledby="help-title" aria-describedby="help-intro">
+      <span class="sheet-grabber" aria-hidden="true"></span>
+      <div class="modal-header">
+        <div>
+          <h2 id="help-title">What do these numbers mean?</h2>
+          <p id="help-intro">Plain-English meanings for everything on screen.</p>
+        </div>
+        <button class="icon-button modal-close" type="button" aria-label="Close help" data-help-close>
+          <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <div class="help-content">
+        <section class="help-item">
+          <h3>Network Health Score</h3>
+          <p>One number (0–100) that sums up how your network is doing.</p>
+          <span>Good: 85–100</span>
+        </section>
+        <section class="help-item">
+          <h3>Latency (Avg / Max)</h3>
+          <p>Avg latency is how long a device usually takes to answer. Max latency is the slowest answer; big jumps can cause stutters.</p>
+          <span>Good: average under 50 ms</span>
+        </section>
+        <section class="help-item">
+          <h3>Packet Loss</h3>
+          <p>How many messages never got an answer. Even 1–2% can make calls glitchy.</p>
+          <span>Good: 0%</span>
+        </section>
+        <section class="help-item">
+          <h3>Status (Healthy / Slow / Unreachable)</h3>
+          <p>Responding normally / Responding slowly / Not responding.</p>
+          <span>Good: Healthy</span>
+        </section>
+        <section class="help-item">
+          <h3>Activity Readiness</h3>
+          <p>Shows whether your connection is ready for calls, gaming, streaming, or browsing.</p>
+          <span>Good: Ready</span>
+        </section>
+        <section class="help-item">
+          <h3>Open port / risk level</h3>
+          <p>A door on a device that is accepting connections. Some doors should stay closed.</p>
+          <span>Good: only services you recognize</span>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <button class="button button-primary" type="button" data-help-close>Done</button>
+      </div>
+    </dialog>
+
+    <dialog class="help-modal" id="nickname-modal" aria-labelledby="nickname-title" aria-describedby="nickname-description">
+      <form id="nickname-form">
+        <span class="sheet-grabber" aria-hidden="true"></span>
+        <div class="modal-header">
+          <div>
+            <h2 id="nickname-title">Give this device a nickname</h2>
+            <p id="nickname-description">The name is saved only in your local BLIP database.</p>
+          </div>
+          <button class="icon-button modal-close" type="button" aria-label="Close nickname editor" data-nickname-cancel>
+            <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <div class="help-content nickname-content">
+          <label class="field-label" for="nickname-input">Nickname</label>
+          <label class="search-field">
+            <span class="sr-only">Device nickname</span>
+            <input id="nickname-input" type="text" maxlength="64" autocomplete="off" placeholder="For example, Living Room TV">
+          </label>
+          <p class="export-status" id="nickname-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="modal-footer">
+          <button class="button button-secondary" type="button" data-nickname-cancel>Cancel</button>
+          <button class="button button-primary" id="nickname-save-button" type="submit">Save nickname</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script>
+      (() => {
+        const pageButtons = document.querySelectorAll("[data-page-target]");
+        const pages = document.querySelectorAll("[data-page]");
+        const themeToggle = document.getElementById("theme-toggle");
+        const themeLabel = document.getElementById("theme-label");
+        const helpModal = document.getElementById("help-modal");
+        const helpOpenButtons = document.querySelectorAll("#help-open-button, [data-help-open]");
+
+        function setTheme(theme, persist) {
+          const isDark = theme === "dark";
+          document.documentElement.dataset.theme = isDark ? "dark" : "light";
+          themeToggle.setAttribute("aria-checked", String(isDark));
+          themeToggle.setAttribute(
+            "aria-label",
+            isDark ? "Switch to light theme" : "Switch to dark theme"
+          );
+          themeLabel.textContent = isDark ? "Light theme" : "Dark theme";
+          if (persist) {
+            try {
+              localStorage.setItem("blip-theme", isDark ? "dark" : "light");
+            } catch (_error) {
+              // The theme still applies for this session if storage is unavailable.
+            }
+          }
+        }
+
+        let savedTheme = "light";
+        try {
+          savedTheme = localStorage.getItem("blip-theme") === "dark" ? "dark" : "light";
+        } catch (_error) {
+          savedTheme = "light";
+        }
+        setTheme(savedTheme, false);
+
+        themeToggle.addEventListener("click", () => {
+          setTheme(themeToggle.getAttribute("aria-checked") === "false" ? "dark" : "light", true);
+        });
+
+        pageButtons.forEach((button) => {
+          button.addEventListener("click", (event) => {
+            event.preventDefault();
+            const target = button.dataset.pageTarget;
+            pages.forEach((page) => {
+              page.hidden = page.dataset.page !== target;
+            });
+            document.querySelectorAll(".nav-link[data-page-target]").forEach((navLink) => {
+              const active = navLink.dataset.pageTarget === target;
+              navLink.classList.toggle("is-active", active);
+              if (active) {
+                navLink.setAttribute("aria-current", "page");
+              } else {
+                navLink.removeAttribute("aria-current");
+              }
+            });
+            document.getElementById(`page-${target}`)?.scrollIntoView({ block: "start" });
+          });
+        });
+
+        helpOpenButtons.forEach((button) => {
+          button.addEventListener("click", () => {
+            if (!helpModal.open) {
+              helpModal.showModal();
+            }
+          });
+        });
+        helpModal.querySelectorAll("[data-help-close]").forEach((button) => {
+          button.addEventListener("click", () => helpModal.close());
+        });
+        helpModal.addEventListener("click", (event) => {
+          if (event.target === helpModal) {
+            helpModal.close();
+          }
+        });
+        document.querySelector("[data-dismiss-alert]").addEventListener("click", () => {
+          document.getElementById("network-alert").hidden = true;
+        });
+
+      })();
+    </script>
+    <script src="app.js" defer></script>
+  </body>
+</html>
