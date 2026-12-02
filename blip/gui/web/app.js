@@ -55,19 +55,30 @@
     scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3m8 0h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3"></path><circle cx="12" cy="12" r="3"></circle>',
   };
 
+  const PAGE_TITLES = {
+    dashboard: "Dashboard",
+    devices: "Devices",
+    "ping-test": "Live Watch",
+    reports: "Reports",
+    security: "Security",
+  };
+
   let api = null;
   let initialized = false;
   let latestScan = null;
   let devices = [];
+  let scanHistory = [];
   let actionPlan = {};
   let trendPoints = [];
   let nicknames = {};
   let sharedCopy = {};
+  let glossaryItems = [];
   let insights = [];
   let trendMode = "typical";
   let liveWatchRunning = false;
   let pendingNicknameDevice = null;
   let pendingPortScan = null;
+  let copyFeedbackTimer = null;
   const securityResults = new Map();
 
   function icon(name, className = "icon") {
@@ -155,10 +166,12 @@
     if (!state || typeof state !== "object") throw new Error("BLIP returned an invalid initial state.");
     latestScan = state.latest_scan || null;
     devices = Array.isArray(latestScan && latestScan.devices) ? latestScan.devices.slice() : [];
+    scanHistory = Array.isArray(state.history) ? state.history.slice() : latestScan ? [latestScan] : [];
     actionPlan = state.action_plan || {};
     trendPoints = Array.isArray(state.trend_points) ? state.trend_points.slice() : [];
     nicknames = state.nicknames && typeof state.nicknames === "object" ? state.nicknames : {};
     sharedCopy = state.copy && typeof state.copy === "object" ? state.copy : {};
+    glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
     insights = Array.isArray(state.insights) ? state.insights : [];
     renderSharedCopy();
     renderAll(state.radar_axes || {});
@@ -177,8 +190,8 @@
       ["security-check-button", buttons.check_security],
     ].forEach(([id, label]) => {
       const target = document.getElementById(id);
-      const span = target && target.querySelector("span");
-      if (span && label) span.textContent = label;
+      const labelNode = target && (target.querySelector(".action-copy strong") || target.querySelector("span"));
+      if (labelNode && label) labelNode.textContent = label;
     });
     if (sharedCopy.help_modal_title) setText("help-title", sharedCopy.help_modal_title);
     if (sharedCopy.help_modal_intro) setText("help-intro", sharedCopy.help_modal_intro);
@@ -214,12 +227,12 @@
     setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "ok");
     const timestamp = latestScan && (latestScan.timestamp || latestScan.started_at);
     setText("last-scan", `Last scan: ${formatDate(timestamp)}`);
-    setText("device-count", latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet");
-    const scanState = document.getElementById("dashboard-scan-state");
-    const scanPill = scanState && scanState.parentElement;
-    if (scanPill) {
-      setPill(scanPill, latestScan ? "Scan complete" : "No scan yet", latestScan ? "ok" : "neutral");
-      if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
+    const deviceCount = document.getElementById("device-count");
+    const deviceCountPill = deviceCount && deviceCount.parentElement;
+    const countLabel = latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet";
+    if (deviceCountPill) {
+      setPill(deviceCountPill, countLabel, latestScan ? "ok" : "neutral");
+      if (deviceCountPill.lastElementChild) deviceCountPill.lastElementChild.id = "device-count";
     }
   }
 
@@ -550,6 +563,7 @@
   function navigateToPage(name) {
     const target = document.querySelector(`[data-page="${name}"]`);
     if (!target) return;
+    setText("topbar-page-title", PAGE_TITLES[name] || "Dashboard");
     document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page !== target; });
     document.querySelectorAll(".nav-link[data-page-target]").forEach((button) => {
       const active = button.dataset.pageTarget === name;
@@ -754,30 +768,139 @@
     const score = scoreValue();
     setText("report-health", score === null ? "— / 100" : `${Math.round(score)} / 100`);
     setText("report-device-count", latestScan ? String(devices.length) : "—");
+    const riskyCount = devices.filter((device) => {
+      const status = String(device.status || "").toLowerCase();
+      const ports = normalizePorts(device.open_ports);
+      const hasRiskyPort = ports.some((port) => PORT_DETAILS[port] && PORT_DETAILS[port].risk !== "Info");
+      return status === "slow" || status === "unreachable" || hasRiskyPort;
+    }).length;
+    setText("report-risk-count", latestScan ? String(riskyCount) : "—");
     setText("report-last-scan", latestScan ? formatDate(latestScan.timestamp || latestScan.started_at) : "Not yet scanned");
-    setText("report-subnet", latestScan && latestScan.subnet || "Not available");
+    setText("report-subnet", latestScan && (latestScan.subnet || latestScan.network) || "Not available");
     setPill(document.getElementById("report-state"), latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
-    setPill(document.getElementById("report-preview-state"), latestScan ? "Ready" : "Waiting for scan", latestScan ? "ok" : "neutral");
-    setPill(
-      document.getElementById("report-preview-note-pill"),
-      latestScan ? "Updated from latest scan" : "Preview will update after a scan",
-      latestScan ? "ok" : "neutral",
-    );
+    setPill(document.getElementById("report-preview-state"), latestScan ? "Updated from latest scan" : "No scan yet", latestScan ? "ok" : "neutral");
+
+    const topActionsList = document.getElementById("report-top-actions");
+    if (topActionsList) {
+      topActionsList.replaceChildren();
+      const topActions = Array.isArray(actionPlan.top_actions) ? actionPlan.top_actions.slice(0, 3) : [];
+      if (!latestScan) {
+        const emptyItem = document.createElement("li");
+        emptyItem.className = "is-empty";
+        emptyItem.textContent = "Run a scan to generate prioritized actions.";
+        topActionsList.append(emptyItem);
+      } else if (topActions.length) {
+        topActions.forEach((step) => {
+          const item = document.createElement("li");
+          item.textContent = String(step);
+          topActionsList.append(item);
+        });
+      } else {
+        const clearItem = document.createElement("li");
+        clearItem.className = "is-clear";
+        clearItem.textContent = "No priority actions needed — your network looks healthy.";
+        topActionsList.append(clearItem);
+      }
+    }
+
+    renderHistory();
+    renderGlossary();
+  }
+
+  function renderHistory() {
+    const empty = document.getElementById("report-history-empty");
+    const list = document.getElementById("report-history-list");
+    const countPill = document.getElementById("report-history-count");
+    if (!empty || !list) return;
+    const entries = scanHistory.slice(0, 5);
+    setPill(countPill, `${scanHistory.length} ${scanHistory.length === 1 ? "scan" : "scans"}`, entries.length ? "ok" : "neutral");
+    empty.hidden = entries.length > 0;
+    list.hidden = entries.length === 0;
+    if (!entries.length) return;
+    list.replaceChildren();
+    entries.forEach((entry) => {
+      const row = document.createElement("li");
+      row.className = "history-row";
+      const copy = document.createElement("div");
+      copy.className = "history-row-copy";
+      const timestamp = document.createElement("strong");
+      timestamp.textContent = formatDate(entry.timestamp || entry.started_at);
+      const entryDevices = Array.isArray(entry.devices) ? entry.devices : [];
+      const meta = document.createElement("span");
+      const subnetText = entry.subnet || entry.network || "Local network";
+      meta.textContent = `${subnetText} · ${entryDevices.length} ${entryDevices.length === 1 ? "device" : "devices"}`;
+      copy.append(timestamp, meta);
+
+      const metrics = document.createElement("div");
+      metrics.className = "history-row-metrics";
+      let avgLatency = number(entry.avg_latency ?? entry.avg_latency_ms);
+      if (avgLatency === null && entryDevices.length) {
+        const validLatencies = entryDevices
+          .map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms))
+          .filter((value) => value !== null);
+        if (validLatencies.length) {
+          avgLatency = validLatencies.reduce((sum, value) => sum + value, 0) / validLatencies.length;
+        }
+      }
+      const latencySpan = document.createElement("span");
+      latencySpan.className = "history-latency";
+      latencySpan.textContent = avgLatency === null ? "— ms" : `${formatNumber(avgLatency)} ms`;
+
+      const rawScore = number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null);
+      const scorePill = document.createElement("span");
+      if (rawScore === null) {
+        setPill(scorePill, "— / 100", "neutral");
+      } else {
+        const roundedScore = Math.round(clamp(rawScore, 0, 100));
+        setPill(scorePill, `${roundedScore} / 100`, statusStyle(scoreLabel(roundedScore)).tone);
+      }
+      metrics.append(latencySpan, scorePill);
+      row.append(copy, metrics);
+      list.append(row);
+    });
+  }
+
+  function renderGlossary() {
+    const list = document.getElementById("report-glossary-list");
+    if (!list || !glossaryItems.length) return;
+    list.replaceChildren();
+    glossaryItems.forEach((item) => {
+      if (!item || !item.term) return;
+      const row = document.createElement("div");
+      row.className = "glossary-row";
+      const term = document.createElement("dt");
+      term.textContent = String(item.term);
+      const definition = document.createElement("dd");
+      definition.textContent = String(item.definition || "");
+      row.append(term, definition);
+      list.append(row);
+    });
   }
 
   function renderSecurity() {
     const list = document.getElementById("port-findings");
     const empty = document.getElementById("security-empty-state");
-    const selected = document.getElementById("security-device").value;
+    const select = document.getElementById("security-device");
+    const selected = select.value;
     const newDevices = devices.filter((device) => device.is_new);
     document.getElementById("security-new-devices").hidden = newDevices.length === 0;
     setText("new-device-count", String(newDevices.length));
     const saved = devices.filter((device) => Array.isArray(device.open_ports) && device.open_ports.length);
-    let result = selected && securityResults.has(selected)
-      ? { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) }
-      : saved.length
-        ? { ip: saved[0].ip_address, name: saved[0].nickname || saved[0].hostname || saved[0].ip_address, ports: saved[0].open_ports }
-        : null;
+    let result = null;
+    if (selected && securityResults.has(selected)) {
+      result = { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) };
+    } else if (selected) {
+      const matched = saved.find((device) => device.ip_address === selected);
+      if (matched) {
+        result = { ip: matched.ip_address, name: matched.nickname || matched.hostname || matched.ip_address, ports: matched.open_ports };
+      }
+    } else if (saved.length) {
+      const firstIp = String(saved[0].ip_address || "");
+      if (firstIp && Array.from(select.options).some((option) => option.value === firstIp)) {
+        select.value = firstIp;
+      }
+      result = { ip: firstIp, name: saved[0].nickname || saved[0].hostname || firstIp, ports: saved[0].open_ports };
+    }
     if (!result) {
       list.hidden = true;
       empty.hidden = false;
@@ -874,6 +997,7 @@
   async function startPortScan(ip) {
     if (!ip) {
       setPill(document.getElementById("security-state"), "Choose a device", "warn");
+      document.getElementById("security-device")?.focus();
       return;
     }
     pendingPortScan = ip;
@@ -920,20 +1044,11 @@
     document.getElementById("cancel-scan-button").hidden = !running;
     document.getElementById("scan-button").disabled = running;
     document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !running; });
-    const scanState = document.getElementById("dashboard-scan-state");
-    const scanPill = scanState && scanState.parentElement;
     if (running) {
       setConnectionStatus("Scanning local network", "info");
-      if (scanPill) {
-        setPill(scanPill, "Scanning…", "info");
-        if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
-      }
       setText("scan-progress-label", "Getting ready…");
       document.getElementById("scan-progress-track").setAttribute("aria-valuenow", "0");
       document.getElementById("scan-progress-value").style.width = "0%";
-    } else if (scanPill) {
-      setPill(scanPill, latestScan ? "Scan complete" : "No scan yet", latestScan ? "ok" : "neutral");
-      if (scanPill.lastElementChild) scanPill.lastElementChild.id = "dashboard-scan-state";
     }
   }
 
@@ -951,6 +1066,15 @@
     if (payload.latest_scan) {
       latestScan = payload.latest_scan;
       devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : [];
+      if (Array.isArray(payload.history) && payload.history.length) {
+        scanHistory = payload.history.slice();
+      } else {
+        const key = latestScan.scan_id ?? latestScan.id;
+        scanHistory = [
+          latestScan,
+          ...scanHistory.filter((item) => (item.scan_id ?? item.id) !== key),
+        ].slice(0, 20);
+      }
       actionPlan = payload.action_plan || {};
       if (payload.nicknames) nicknames = payload.nicknames;
       if (Array.isArray(payload.insights)) insights = payload.insights;
@@ -1175,15 +1299,26 @@
 
   async function copySupportSummary() {
     const status = document.getElementById("export-status");
+    const feedback = document.getElementById("copy-summary-feedback");
+    const reportState = document.getElementById("report-state");
     status.textContent = "Preparing support summary…";
     try {
       const result = await getBridge().copy_support_summary();
       if (!result || result.status !== "copied") throw new Error(result && result.message || "The summary could not be copied.");
-      status.textContent = "Support summary copied to the clipboard.";
-      setPill(document.getElementById("report-state"), "Summary copied", "ok");
+      status.textContent = "✓ Copied support summary to the clipboard.";
+      setPill(reportState, "✓ Copied", "ok");
+      if (feedback) {
+        feedback.hidden = false;
+        if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(() => {
+          feedback.hidden = true;
+          setPill(reportState, latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
+        }, 2000);
+      }
     } catch (error) {
+      if (feedback) feedback.hidden = true;
       status.textContent = error.message || "The summary could not be copied.";
-      setPill(document.getElementById("report-state"), "Copy failed", "bad");
+      setPill(reportState, "Copy failed", "bad");
     }
   }
 
@@ -1249,6 +1384,7 @@
     renderInsights();
     renderActions();
     renderDevices();
+    renderReports();
     document.getElementById("scan-button").addEventListener("click", startScan);
     document.addEventListener("click", (event) => {
       if (event.target.closest("[data-empty-scan]")) startScan();

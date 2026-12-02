@@ -94,6 +94,18 @@
         <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"></path>
         <circle cx="12" cy="12" r="2"></circle>
       </symbol>
+      <symbol id="icon-file-text" viewBox="0 0 24 24">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+        <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"></path>
+      </symbol>
+      <symbol id="icon-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"></path>
+      </symbol>
+      <symbol id="icon-copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="13" rx="2"></rect>
+        <path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"></path>
+      </symbol>
     </svg>
 
     <div class="app-shell">
@@ -153,7 +165,7 @@
       <div class="app-main">
         <header class="topbar">
           <div class="topbar-copy">
-            <h1>Here's your network review</h1>
+            <h1 id="topbar-page-title">Dashboard</h1>
             <div class="header-meta">
               <span class="meta-chip">
                 <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>
@@ -176,7 +188,7 @@
             </button>
             <button class="button button-secondary" id="download-report-button" type="button">
               <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
-              <span>Download report</span>
+              <span>Download Report</span>
             </button>
             <button
               class="help-trigger"
@@ -221,17 +233,7 @@
         </section>
 
         <main class="page-content" id="main-content">
-          <section class="page-section" id="page-dashboard" data-page="dashboard" aria-labelledby="dashboard-title">
-            <div class="page-heading">
-              <div>
-                <h2 id="dashboard-title">Network health</h2>
-              </div>
-              <span class="status-pill status-neutral">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                <span id="dashboard-scan-state">No scan yet</span>
-              </span>
-            </div>
-
+          <section class="page-section" id="page-dashboard" data-page="dashboard" aria-label="Dashboard">
             <div class="dashboard-grid">
               <section class="card score-card" aria-labelledby="health-score-title">
                 <div class="card-heading">
@@ -488,17 +490,7 @@
             </div>
           </section>
 
-          <section class="page-section" id="page-devices" data-page="devices" aria-labelledby="devices-title" hidden>
-            <div class="page-heading">
-              <div>
-                <h2 id="devices-title">Devices</h2>
-                <p class="section-description">See what's connected and how quickly each device responds.</p>
-              </div>
-              <span class="status-pill status-neutral">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                <span id="device-count">No scan yet</span>
-              </span>
-            </div>
+          <section class="page-section" id="page-devices" data-page="devices" aria-label="Devices" hidden>
             <section class="card devices-card" aria-label="Connected devices">
               <div class="table-toolbar">
                 <label class="search-field">
@@ -506,15 +498,21 @@
                   <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
                   <input id="device-search" type="search" placeholder="Search devices" autocomplete="off">
                 </label>
-                <label class="sort-field">
-                  <span class="sr-only">Sort devices</span>
-                  <select id="device-sort">
-                    <option value="ip_address">Sort: IP address</option>
-                    <option value="hostname">Sort: Name</option>
-                    <option value="avg_latency_ms">Sort: Avg latency</option>
-                    <option value="packet_loss_pct">Sort: Packet loss</option>
-                  </select>
-                </label>
+                <div class="toolbar-meta-actions">
+                  <span class="status-pill status-neutral">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span id="device-count">No scan yet</span>
+                  </span>
+                  <label class="sort-field">
+                    <span class="sr-only">Sort devices</span>
+                    <select id="device-sort">
+                      <option value="ip_address">Sort: IP address</option>
+                      <option value="hostname">Sort: Name</option>
+                      <option value="avg_latency_ms">Sort: Avg latency</option>
+                      <option value="packet_loss_pct">Sort: Packet loss</option>
+                    </select>
+                  </label>
+                </div>
               </div>
               <div class="table-scroll">
                 <table class="devices-table">
@@ -591,22 +589,17 @@
             </section>
           </section>
 
-          <section class="page-section" id="page-ping-test" data-page="ping-test" aria-labelledby="ping-title" hidden>
-            <div class="page-heading">
-              <div>
-                <h2 id="ping-title">Live Watch</h2>
-              </div>
-              <span class="status-pill status-neutral" id="live-watch-state">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                <span>Not running</span>
-              </span>
-            </div>
+          <section class="page-section" id="page-ping-test" data-page="ping-test" aria-label="Live Watch" hidden>
             <div class="two-column-grid">
               <section class="card live-watch-card" aria-labelledby="live-watch-title">
                 <div class="card-heading">
                   <div>
                     <h3 id="live-watch-title">Choose a device to monitor</h3>
                   </div>
+                  <span class="status-pill status-neutral" id="live-watch-state">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span>Not running</span>
+                  </span>
                 </div>
                 <div class="form-row">
                   <label class="field-label" for="live-watch-target">Local device</label>
@@ -686,81 +679,131 @@
             </div>
           </section>
 
-          <section class="page-section" id="page-reports" data-page="reports" aria-labelledby="reports-title" hidden>
-            <div class="page-heading">
-              <div>
-                <h2 id="reports-title">Reports</h2>
-              </div>
-              <span class="status-pill status-neutral" id="report-state">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                <span>No report yet</span>
-              </span>
-            </div>
+          <section class="page-section" id="page-reports" data-page="reports" aria-label="Reports" hidden>
             <div class="reports-grid">
-              <section class="card report-preview-card" aria-labelledby="report-preview-title">
-                <div class="card-heading">
-                  <div>
-                    <h3 id="report-preview-title">Report preview</h3>
+              <div class="reports-col-main">
+                <section class="card report-preview-card" aria-labelledby="report-preview-title">
+                  <div class="card-heading">
+                    <div>
+                      <h3 id="report-preview-title">Report preview</h3>
+                    </div>
+                    <span class="status-pill status-neutral" id="report-preview-state"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>No scan yet</span></span>
                   </div>
-                  <span class="status-pill status-neutral" id="report-preview-state"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Waiting for scan</span></span>
-                </div>
-                <div class="report-preview">
-                  <div class="report-preview-brand">
-                    <span class="brand-mark brand-mark-small" aria-hidden="true">B</span>
-                    <span><strong>BLIP Network Report</strong><small>Local network overview</small></span>
+                  <div class="report-preview">
+                    <div class="report-preview-brand">
+                      <span class="brand-mark brand-mark-small" aria-hidden="true">B</span>
+                      <span><strong>BLIP Network Report</strong><small>Executive summary</small></span>
+                      <div class="report-preview-score">
+                        <span>Health score</span>
+                        <strong id="report-health">— / 100</strong>
+                      </div>
+                    </div>
+                    <dl class="report-summary-list">
+                      <div><dt>Devices found</dt><dd id="report-device-count">—</dd></div>
+                      <div><dt>Slow or at-risk</dt><dd id="report-risk-count">—</dd></div>
+                      <div><dt>Last scan</dt><dd id="report-last-scan">Not yet scanned</dd></div>
+                      <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
+                    </dl>
+                    <div class="report-priority-block">
+                      <span class="report-subheading">Top 3 priority actions</span>
+                      <ol class="report-actions-preview" id="report-top-actions">
+                        <li class="is-empty">Run a scan to generate prioritized actions.</li>
+                      </ol>
+                    </div>
                   </div>
-                  <dl class="report-summary-list">
-                    <div><dt>Network health</dt><dd id="report-health">— / 100</dd></div>
-                    <div><dt>Devices found</dt><dd id="report-device-count">—</dd></div>
-                    <div><dt>Last scan</dt><dd id="report-last-scan">Not yet scanned</dd></div>
-                    <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
+                </section>
+
+                <section class="card report-history-card" aria-labelledby="report-history-title">
+                  <div class="card-heading">
+                    <div>
+                      <h3 id="report-history-title">Recent scan history</h3>
+                    </div>
+                    <span class="status-pill status-neutral" id="report-history-count">
+                      <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                      <span>0 scans</span>
+                    </span>
+                  </div>
+                  <div class="empty-state-stage history-empty-stage" id="report-history-empty">
+                    <ul class="empty-placeholder-rows" aria-hidden="true">
+                      <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-pill"></span></li>
+                      <li><span class="ghost-mark"></span><span class="ghost-copy"><i></i><i></i></span><span class="ghost-pill"></span></li>
+                    </ul>
+                    <div class="empty-state-overlay">
+                      <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                      <strong>No scan history yet</strong>
+                      <span>Recent local network scans will appear here.</span>
+                    </div>
+                  </div>
+                  <ul class="history-list" id="report-history-list" hidden></ul>
+                </section>
+              </div>
+
+              <div class="reports-col-side">
+                <section class="card export-card" aria-labelledby="export-title">
+                  <div class="card-heading">
+                    <div>
+                      <h3 id="export-title">Export &amp; share</h3>
+                    </div>
+                    <span class="status-pill status-neutral" id="report-state">
+                      <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                      <span>No report yet</span>
+                    </span>
+                  </div>
+                  <p class="card-description">Save an offline report or copy a plain-text summary for support.</p>
+                  <div class="export-actions">
+                    <button class="action-row export-action" id="export-pdf-button" type="button">
+                      <span class="export-file-icon" aria-hidden="true"><svg class="icon"><use href="#icon-file-text"></use></svg></span>
+                      <span class="action-copy"><strong>Export PDF</strong><span>A print-ready report with your scan summary.</span></span>
+                      <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
+                    </button>
+                    <button class="action-row export-action" id="export-html-button" type="button">
+                      <span class="export-file-icon" aria-hidden="true"><svg class="icon"><use href="#icon-globe"></use></svg></span>
+                      <span class="action-copy"><strong>Export HTML</strong><span>An offline report you can open in a browser.</span></span>
+                      <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
+                    </button>
+                    <button class="action-row export-action" id="copy-summary-button" type="button">
+                      <span class="export-file-icon" aria-hidden="true"><svg class="icon"><use href="#icon-copy"></use></svg></span>
+                      <span class="action-copy"><strong>Copy summary</strong><span>Copy a plain-text overview to your clipboard.</span></span>
+                      <span class="status-pill status-ok copy-feedback-pill" id="copy-summary-feedback" hidden>✓ Copied</span>
+                      <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
+                    </button>
+                  </div>
+                  <p class="export-status" id="export-status" role="status" aria-live="polite">Reports are created locally on this device.</p>
+                </section>
+
+                <section class="card glossary-card" aria-labelledby="glossary-title">
+                  <div class="card-heading">
+                    <div>
+                      <h3 id="glossary-title">Plain-English glossary</h3>
+                    </div>
+                  </div>
+                  <dl class="glossary-list" id="report-glossary-list">
+                    <div class="glossary-row"><dt>Network Health Score</dt><dd>One number (0–100) summing up latency, stability, and reachability.</dd></div>
+                    <div class="glossary-row"><dt>Avg / Max Latency</dt><dd>Usual vs. slowest device response time in milliseconds.</dd></div>
+                    <div class="glossary-row"><dt>Packet Loss</dt><dd>Percentage of checks that received no response (0% is best).</dd></div>
+                    <div class="glossary-row"><dt>Open port</dt><dd>A network service listening on a device for connections.</dd></div>
                   </dl>
-                  <div class="report-preview-note">
-                    <span class="status-pill status-neutral" id="report-preview-note-pill"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span><span>Preview will update after a scan</span></span>
-                  </div>
-                </div>
-              </section>
-              <section class="card export-card" aria-labelledby="export-title">
-                <div class="card-heading">
-                  <div>
-                    <h3 id="export-title">Export a report</h3>
-                  </div>
-                </div>
-                <p class="card-description">Choose a file format or copy a plain-text summary for support.</p>
-                <div class="export-actions">
-                  <button class="action-row export-action" id="export-pdf-button" type="button">
-                    <span class="export-file-icon">PDF</span>
-                    <span class="action-copy"><strong>Export PDF</strong><span>A print-ready report with your scan summary.</span></span>
-                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
-                  </button>
-                  <button class="action-row export-action" id="export-html-button" type="button">
-                    <span class="export-file-icon">HTML</span>
-                    <span class="action-copy"><strong>Export HTML</strong><span>An offline report you can open in a browser.</span></span>
-                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
-                  </button>
-                  <button class="action-row export-action" id="copy-summary-button" type="button">
-                    <span class="export-file-icon export-copy-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
-                    <span class="action-copy"><strong>Copy summary</strong><span>Copy a plain-text overview to your clipboard.</span></span>
-                    <span class="action-chevron-wrap" aria-hidden="true"><svg class="icon action-chevron"><use href="#icon-chevron"></use></svg></span>
-                  </button>
-                </div>
-                <p class="export-status" id="export-status" role="status" aria-live="polite">Reports are created locally on this device.</p>
-              </section>
+                </section>
+              </div>
             </div>
           </section>
 
-          <section class="page-section" id="page-security" data-page="security" aria-labelledby="security-title" hidden>
-            <div class="page-heading">
-              <div>
-                <h2 id="security-title">Security</h2>
-                <p class="section-description">Review common services accepting connections on a device you choose.</p>
-              </div>
-              <button class="button button-secondary" id="security-check-button" type="button">
-                <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
-                <span>Check security</span>
-              </button>
-            </div>
+          <section class="page-section" id="page-security" data-page="security" aria-label="Security" hidden>
             <div class="security-grid">
+              <section class="card security-toolbar-card" aria-label="Security check target">
+                <div class="security-toolbar">
+                  <label class="security-device-field" for="security-device">
+                    <span class="sr-only">Choose device for port check</span>
+                    <select id="security-device">
+                      <option value="">Choose a device</option>
+                    </select>
+                  </label>
+                  <button class="button button-primary security-check-cta" id="security-check-button" type="button">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+                    <span>Check security</span>
+                  </button>
+                </div>
+              </section>
               <section class="inset-alert security-new-devices" id="security-new-devices" aria-live="polite" hidden>
                 <span class="inset-alert-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
                 <div class="inset-alert-copy">
@@ -803,12 +846,6 @@
                   <div>
                     <h3 id="port-findings-title">Device port findings</h3>
                   </div>
-                  <label class="sort-field">
-                    <span class="sr-only">Choose device for port check</span>
-                    <select id="security-device">
-                      <option value="">Choose a device</option>
-                    </select>
-                  </label>
                 </div>
                 <div class="empty-state-stage security-empty-stage" id="security-empty-state">
                   <ul class="empty-placeholder-rows security-placeholder-rows" aria-hidden="true">
@@ -966,10 +1003,22 @@
           setTheme(themeToggle.getAttribute("aria-checked") === "false" ? "dark" : "light", true);
         });
 
+        const PAGE_TITLES = {
+          dashboard: "Dashboard",
+          devices: "Devices",
+          "ping-test": "Live Watch",
+          reports: "Reports",
+          security: "Security",
+        };
+        const pageTitle = document.getElementById("topbar-page-title");
+
         pageButtons.forEach((button) => {
           button.addEventListener("click", (event) => {
             event.preventDefault();
             const target = button.dataset.pageTarget;
+            if (pageTitle && PAGE_TITLES[target]) {
+              pageTitle.textContent = PAGE_TITLES[target];
+            }
             pages.forEach((page) => {
               page.hidden = page.dataset.page !== target;
             });
