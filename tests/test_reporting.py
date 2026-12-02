@@ -71,6 +71,8 @@ def test_html_report_contains_latency_actions_and_glossary(tmp_path) -> None:
     html = output.read_text(encoding="utf-8")
 
     assert "BLIP Network Report" in html
+    assert "Local IP: 192.168.1.10" in html
+    assert "Subnet: 192.168.1.0/24" in html
     assert "Max Latency" in html
     assert "priority actions" in html.lower()
     assert "Speed" in html

@@ -82,6 +82,7 @@
   let glossaryItems = [];
   let insights = [];
   let radarDetails = {};
+  let networkInfo = {};
   let trendMode = "typical";
   let sortKey = "ip_address";
   let sortDirection = "asc";
@@ -311,6 +312,7 @@
     glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
     insights = Array.isArray(state.insights) ? state.insights : [];
     radarDetails = state.radar_details && typeof state.radar_details === "object" ? state.radar_details : {};
+    networkInfo = state.network_info && typeof state.network_info === "object" ? state.network_info : {};
     renderSharedCopy();
     renderAll(state.radar_axes || {});
   }
@@ -363,6 +365,11 @@
 
   function renderHeader() {
     setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "ok");
+    const activeIp = (networkInfo && networkInfo.ip_address) || "—";
+    const activeSubnet = (networkInfo && networkInfo.subnet)
+      || (latestScan && (latestScan.subnet || latestScan.network))
+      || "—";
+    setText("network-range", `Local IP: ${activeIp} · Subnet: ${activeSubnet}`);
     const timestamp = latestScan && (latestScan.timestamp || latestScan.started_at);
     setText("last-scan", `Last scan: ${formatDate(timestamp)}`);
     const deviceCount = document.getElementById("device-count");
@@ -989,7 +996,8 @@
     }).length;
     setText("report-risk-count", latestScan ? String(riskyCount) : "—");
     setText("report-last-scan", latestScan ? formatDate(latestScan.timestamp || latestScan.started_at) : "Not yet scanned");
-    setText("report-subnet", latestScan && (latestScan.subnet || latestScan.network) || "Not available");
+    setText("report-local-ip", (networkInfo && networkInfo.ip_address) || "Not available");
+    setText("report-subnet", latestScan && (latestScan.subnet || latestScan.network) || (networkInfo && networkInfo.subnet) || "Not available");
     setPill(document.getElementById("report-state"), latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
     setPill(document.getElementById("report-preview-state"), latestScan ? "Updated from latest scan" : "No scan yet", latestScan ? "ok" : "neutral");
 
@@ -1090,7 +1098,82 @@
     });
   }
 
+  function renderSecurityConnectivityAlerts() {
+    const container = document.getElementById("security-connectivity-list");
+    const statePill = document.getElementById("security-connectivity-state");
+    if (!container) return;
+    container.replaceChildren();
+    if (!latestScan) {
+      setPill(statePill, "Waiting for scan", "neutral");
+      const emptyCopy = document.createElement("p");
+      emptyCopy.className = "card-description";
+      emptyCopy.textContent = "Run a scan to check for weak connectivity alerts and unreachable hosts.";
+      container.append(emptyCopy);
+      return;
+    }
+    const recommendations = Array.isArray(actionPlan.recommendations) ? actionPlan.recommendations : [];
+    const connectivityItems = recommendations.filter((item) => {
+      if (!item || typeof item !== "object") return false;
+      const title = String(item.title || "");
+      return title.startsWith("Weak connection:") || title.startsWith("Device not responding:");
+    });
+    if (!connectivityItems.length) {
+      setPill(statePill, "All clear", "ok");
+      const clearRow = document.createElement("div");
+      clearRow.className = "insight-row insight-ok";
+      const marker = document.createElement("span");
+      marker.className = "insight-symbol";
+      marker.setAttribute("aria-hidden", "true");
+      marker.innerHTML = icon("check-circle");
+      const msg = document.createElement("span");
+      msg.textContent = "No weak connections or unreachable hosts were detected in the latest scan.";
+      clearRow.append(marker, msg);
+      container.append(clearRow);
+      return;
+    }
+    const hasHigh = connectivityItems.some((item) => String(item.severity || "").toLowerCase() === "high");
+    setPill(statePill, `${connectivityItems.length} ${pluralize(connectivityItems.length, "alert")}`, hasHigh ? "bad" : "warn");
+    connectivityItems.forEach((item) => {
+      const severity = String(item.severity || "Medium");
+      const tone = severity.toLowerCase() === "high" ? "bad" : "warn";
+      const row = document.createElement("article");
+      row.className = `finding-row finding-${tone}`;
+      const marker = document.createElement("span");
+      marker.className = `finding-icon finding-icon-${tone}`;
+      marker.innerHTML = icon(tone === "bad" ? "x-circle" : "alert-triangle");
+      const copy = document.createElement("div");
+      copy.className = "finding-copy";
+      const titleRow = document.createElement("div");
+      titleRow.className = "finding-heading";
+      const title = document.createElement("strong");
+      title.textContent = String(item.title || "Connectivity alert");
+      const risk = document.createElement("span");
+      setPill(risk, tone === "bad" ? "Unreachable" : "Weak link", tone);
+      titleRow.append(title, risk);
+      const detailsPanel = document.createElement("div");
+      detailsPanel.className = "finding-details";
+      [
+        ["What this means", String(item.explanation || "")],
+        ["How to fix it", String(item.fix_step || "")],
+      ].forEach(([label, text]) => {
+        if (!text) return;
+        const detail = document.createElement("div");
+        detail.className = "finding-detail";
+        const detailLabel = document.createElement("strong");
+        detailLabel.textContent = label;
+        const description = document.createElement("p");
+        description.textContent = text;
+        detail.append(detailLabel, description);
+        detailsPanel.append(detail);
+      });
+      copy.append(titleRow, detailsPanel);
+      row.append(marker, copy);
+      container.append(row);
+    });
+  }
+
   function renderSecurity() {
+    renderSecurityConnectivityAlerts();
     const list = document.getElementById("port-findings");
     const empty = document.getElementById("security-empty-state");
     const select = document.getElementById("security-device");
@@ -1293,6 +1376,9 @@
       if (Array.isArray(payload.insights)) insights = payload.insights;
       if (payload.radar_details && typeof payload.radar_details === "object") {
         radarDetails = payload.radar_details;
+      }
+      if (payload.network_info && typeof payload.network_info === "object") {
+        networkInfo = payload.network_info;
       }
       const score = actionPlan.health && actionPlan.health.score || latestScan.health_score;
       const id = payload.scan_id || latestScan.scan_id;
@@ -1667,7 +1753,17 @@
     });
     initTooltips();
 
-    window.addEventListener("blip:scan-started", () => setScanRunning(true));
+    window.addEventListener("blip:scan-started", (event) => {
+      const detail = event.detail || {};
+      if (detail.ip_address || detail.subnet) {
+        networkInfo = {
+          ip_address: detail.ip_address || networkInfo.ip_address || "",
+          subnet: detail.subnet || networkInfo.subnet || "",
+        };
+        renderHeader();
+      }
+      setScanRunning(true);
+    });
     window.addEventListener("blip:scan-progress", (event) => handleScanProgress(event.detail || {}));
     window.addEventListener("blip:scan-cancelling", () => setText("scan-progress-label", "Stopping scan…"));
     window.addEventListener("blip:scan-complete", (event) => handleScanComplete(event.detail || {}));

@@ -937,7 +937,7 @@ def generate_pdf_report(
         158,
         4.5,
         _pdf_text(
-            f"Generated: {context['generated_at']}  ·  Subnet: {context['subnet']}  ·  Duration: {context['duration_display']}",
+            f"Generated: {context['generated_at']}  ·  Local IP: {context['local_ip']}  ·  Subnet: {context['subnet']}  ·  Duration: {context['duration_display']}",
             unicode_font,
         ),
     )

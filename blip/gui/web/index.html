@@ -177,6 +177,10 @@
           <div class="topbar-copy">
             <h1 id="topbar-page-title">Dashboard</h1>
             <div class="header-meta">
+              <span class="meta-chip" id="local-network-chip" data-tooltip="Active local IPv4 address and CIDR network range">
+                <svg class="icon" aria-hidden="true"><use href="#icon-router"></use></svg>
+                <span id="network-range">Local IP: — · Subnet: —</span>
+              </span>
               <span class="meta-chip">
                 <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>
                 <span id="last-scan">Last scan: Not yet scanned</span>
@@ -701,7 +705,15 @@
                   </div>
                   <div class="report-preview">
                     <div class="report-preview-brand">
-                      <span class="brand-mark brand-mark-small" aria-hidden="true">B</span>
+                      <span class="brand-mark brand-mark-small" aria-hidden="true">
+                        <svg class="brand-icon" viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true">
+                          <rect x="0" y="0" width="36" height="36" rx="10" fill="#007AFF"></rect>
+                          <circle cx="18" cy="18" r="12" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.75"></circle>
+                          <path d="M12 7.61A12 12 0 0 1 28.39 24" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round"></path>
+                          <path d="M14.38 11.72A7.25 7.25 0 0 1 24.28 21.63" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round"></path>
+                          <circle cx="18" cy="18" r="2.75" fill="#FFFFFF"></circle>
+                        </svg>
+                      </span>
                       <span><strong>BLIP Network Report</strong><small>Executive summary</small></span>
                       <div class="report-preview-score">
                         <span>Health score</span>
@@ -711,8 +723,9 @@
                     <dl class="report-summary-list">
                       <div><dt>Devices found</dt><dd id="report-device-count">—</dd></div>
                       <div><dt>Slow or at-risk</dt><dd id="report-risk-count">—</dd></div>
-                      <div><dt>Last scan</dt><dd id="report-last-scan">Not yet scanned</dd></div>
+                      <div><dt>Local IP</dt><dd id="report-local-ip">Not available</dd></div>
                       <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
+                      <div><dt>Last scan</dt><dd id="report-last-scan">Not yet scanned</dd></div>
                     </dl>
                     <div class="report-priority-block">
                       <span class="report-subheading">Priority actions</span>
@@ -871,6 +884,20 @@
                   </div>
                 </div>
                 <div class="port-findings-list" id="port-findings" hidden></div>
+              </section>
+              <section class="card security-connectivity-card" aria-labelledby="security-connectivity-title">
+                <div class="card-heading">
+                  <div>
+                    <h3 id="security-connectivity-title">Connectivity &amp; availability advisories</h3>
+                  </div>
+                  <span class="status-pill status-neutral" id="security-connectivity-state">
+                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                    <span>Waiting for scan</span>
+                  </span>
+                </div>
+                <div class="port-findings-list" id="security-connectivity-list">
+                  <p class="card-description">Run a scan to check for weak connectivity alerts and unreachable hosts.</p>
+                </div>
               </section>
               <section class="card security-guidance-card" aria-labelledby="security-guidance-title">
                 <div class="card-heading">

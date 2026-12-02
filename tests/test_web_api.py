@@ -50,6 +50,8 @@ def test_initial_state_includes_latest_scan_trend_and_shared_copy(tmp_path) -> N
     ]
     assert state["copy"]["buttons"]["scan_network"] == "Scan network"
     assert state["glossary"]
+    assert "ip_address" in state["network_info"]
+    assert "subnet" in state["network_info"]
     json.dumps(state)
 
 

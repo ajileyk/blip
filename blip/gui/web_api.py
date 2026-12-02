@@ -469,6 +469,7 @@ class _ApiController:
                 }
             )
         radar_axes, radar_details = _evaluate_radar(devices)
+        network_info = self._current_network_info(current_scan)
         return {
             "latest_scan": current_scan,
             "history": history or [],
@@ -477,8 +478,34 @@ class _ApiController:
             "action_plan": action_plan,
             "radar_axes": radar_axes,
             "radar_details": radar_details,
+            "network_info": network_info,
             "insights": build_insights(devices),
         }
+
+    def _current_network_info(
+        self, scan: dict[str, object] | None = None
+    ) -> dict[str, str]:
+        if self._network_info:
+            info = {
+                "ip_address": str(self._network_info.get("ip_address") or ""),
+                "subnet": str(self._network_info.get("subnet") or ""),
+            }
+        else:
+            try:
+                detected = get_local_network_info()
+                info = {
+                    "ip_address": detected.ip_address,
+                    "subnet": detected.subnet,
+                    "interface": detected.interface,
+                }
+                self._network_info = dict(info)
+            except (OSError, RuntimeError, ValueError):
+                info = {"ip_address": "", "subnet": ""}
+        if scan:
+            scan_subnet = str(scan.get("subnet") or scan.get("network") or "")
+            if scan_subnet and not info.get("subnet"):
+                info["subnet"] = scan_subnet
+        return info
 
     def get_initial_state(self) -> dict[str, object]:
         """Return persisted scan data and shared UI copy for initial rendering."""
@@ -788,7 +815,7 @@ class _ApiController:
         )
         metadata = dict(latest or {})
         metadata.pop("devices", None)
-        network_info = dict(self._network_info)
+        network_info: dict[str, object] = dict(self._current_network_info(latest))
         if latest and latest.get("subnet"):
             network_info.setdefault("subnet", latest["subnet"])
         return devices, metadata, network_info, self._last_troubleshoot or {}
