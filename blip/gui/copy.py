@@ -7,7 +7,7 @@ BUTTONS = {
     "export_html": "Export HTML",
     "copy_summary": "Copy summary",
     "copy_details": "Copy details",
-    "check_connection": "Check my connection",
+    "check_connection": "Check connection",
     "got_it": "Got it",
     "start": "Start",
     "check_security": "Check security",
@@ -127,8 +127,8 @@ NEW_DEVICE_MEANING = "First time we've seen this device."
 
 EMPTY_STATES = {
     "dashboard": {
-        "title": "Let's check your network",
-        "message": "Run a quick scan to see your score and what's connected.",
+        "title": "No network scan yet",
+        "message": "Run a scan to see your score and connected devices.",
         "action": BUTTONS["scan_network"],
     },
     "devices": {
@@ -157,8 +157,8 @@ EMPTY_STATES = {
         "action": BUTTONS["scan_network"],
     },
     "security_clear": {
-        "title": "All clear!",
-        "message": "We didn't find any risky open doors on the devices we checked.",
+        "title": "All clear",
+        "message": "No risky open ports were found on the checked devices.",
         "action": None,
     },
     "top_actions_clear": {

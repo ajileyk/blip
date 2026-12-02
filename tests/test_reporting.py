@@ -40,7 +40,7 @@ def test_html_report_contains_latency_actions_and_glossary(tmp_path) -> None:
     html = output.read_text(encoding="utf-8")
 
     assert "Max Latency" in html
-    assert "top 3" in html.lower() and "actions" in html.lower()
+    assert "priority actions" in html.lower()
     assert "glossary" in html.lower()
     assert "Telnet" in html
 

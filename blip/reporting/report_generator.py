@@ -255,7 +255,7 @@ def generate_pdf_report(
 
     pdf.ln(2)
     pdf.set_font("Helvetica", "B", 13)
-    _pdf_block(pdf, "Top 3 priority actions today", 7)
+    _pdf_block(pdf, "Priority actions", 7)
     pdf.set_font("Helvetica", size=10)
     if context["top_actions"]:
         for action in context["top_actions"]:

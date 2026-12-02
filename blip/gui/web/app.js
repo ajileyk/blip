@@ -75,10 +75,16 @@
   let glossaryItems = [];
   let insights = [];
   let trendMode = "typical";
+  let sortKey = "ip_address";
+  let sortDirection = "asc";
   let liveWatchRunning = false;
   let pendingNicknameDevice = null;
+  let lastFocusedNicknameTrigger = null;
   let pendingPortScan = null;
   let copyFeedbackTimer = null;
+  let tooltipTimer = null;
+  let tooltipElement = null;
+  let tooltipTarget = null;
   const securityResults = new Map();
 
   function icon(name, className = "icon") {
@@ -119,6 +125,126 @@
   function setText(id, value) {
     const element = document.getElementById(id);
     if (element) element.textContent = value === null || value === undefined ? "—" : String(value);
+  }
+
+  function pluralize(count, singular, plural = `${singular}s`) {
+    return count === 1 ? singular : plural;
+  }
+
+  function ensureTooltipElement() {
+    if (!tooltipElement) {
+      tooltipElement = document.createElement("div");
+      tooltipElement.id = "blip-tooltip";
+      tooltipElement.className = "blip-tooltip";
+      tooltipElement.setAttribute("role", "tooltip");
+      tooltipElement.hidden = true;
+      document.body.append(tooltipElement);
+    }
+    return tooltipElement;
+  }
+
+  function positionTooltip(target, tip) {
+    const margin = 8;
+    const rect = target.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    let left = rect.left + (rect.width - tipRect.width) / 2;
+    left = clamp(left, margin, Math.max(margin, window.innerWidth - tipRect.width - margin));
+    let top = rect.top - tipRect.height - margin;
+    if (top < margin) top = rect.bottom + margin;
+    top = clamp(top, margin, Math.max(margin, window.innerHeight - tipRect.height - margin));
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTooltip() {
+    if (tooltipTimer) {
+      clearTimeout(tooltipTimer);
+      tooltipTimer = null;
+    }
+    if (tooltipTarget && tooltipTarget.getAttribute("aria-describedby") === "blip-tooltip") {
+      tooltipTarget.removeAttribute("aria-describedby");
+    }
+    tooltipTarget = null;
+    if (tooltipElement) {
+      tooltipElement.classList.remove("is-visible");
+      tooltipElement.hidden = true;
+    }
+  }
+
+  function showTooltip(target) {
+    if (!target || !target.isConnected) return;
+    const text = target.dataset.tooltip || "";
+    if (!text) return;
+    if (tooltipTarget && tooltipTarget !== target && tooltipTarget.getAttribute("aria-describedby") === "blip-tooltip") {
+      tooltipTarget.removeAttribute("aria-describedby");
+    }
+    const tip = ensureTooltipElement();
+    tooltipTarget = target;
+    tip.textContent = text;
+    tip.hidden = false;
+    positionTooltip(target, tip);
+    tip.classList.add("is-visible");
+    target.setAttribute("aria-describedby", "blip-tooltip");
+  }
+
+  function scheduleTooltip(target, delayMs) {
+    if (tooltipTimer) {
+      clearTimeout(tooltipTimer);
+      tooltipTimer = null;
+    }
+    if (!target || !target.dataset.tooltip) return;
+    if (delayMs <= 0) {
+      showTooltip(target);
+    } else {
+      tooltipTimer = setTimeout(() => {
+        tooltipTimer = null;
+        showTooltip(target);
+      }, delayMs);
+    }
+  }
+
+  function initTooltips() {
+    document.addEventListener("pointerover", (event) => {
+      const trigger = event.target.closest && event.target.closest("[data-tooltip]");
+      if (!trigger) {
+        if (tooltipTarget) hideTooltip();
+        return;
+      }
+      if (trigger !== tooltipTarget) scheduleTooltip(trigger, 200);
+    });
+    document.addEventListener("pointerout", (event) => {
+      if (!tooltipTarget) return;
+      const next = event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest("[data-tooltip]");
+      if (next !== tooltipTarget) hideTooltip();
+    });
+    document.addEventListener("focusin", (event) => {
+      const trigger = event.target.closest && event.target.closest("[data-tooltip]");
+      if (!trigger) return;
+      let keyboardFocus = true;
+      try {
+        keyboardFocus = trigger.matches(":focus-visible");
+      } catch (_error) {
+        keyboardFocus = true;
+      }
+      if (keyboardFocus) scheduleTooltip(trigger, 0);
+    });
+    document.addEventListener("focusout", () => hideTooltip());
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") hideTooltip();
+    });
+    document.addEventListener("scroll", hideTooltip, true);
+    window.addEventListener("resize", () => {
+      hideTooltip();
+      refreshDeviceTruncationTooltips();
+    });
+    document.addEventListener("click", (event) => {
+      if (event.target.closest && event.target.closest("[data-page-target]")) {
+        hideTooltip();
+        if (event.target.closest('[data-page-target="devices"]')) {
+          requestAnimationFrame(refreshDeviceTruncationTooltips);
+        }
+      }
+    });
   }
 
   function setPill(element, label, tone) {
@@ -563,6 +689,7 @@
   function navigateToPage(name) {
     const target = document.querySelector(`[data-page="${name}"]`);
     if (!target) return;
+    hideTooltip();
     setText("topbar-page-title", PAGE_TITLES[name] || "Dashboard");
     document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page !== target; });
     document.querySelectorAll(".nav-link[data-page-target]").forEach((button) => {
@@ -572,22 +699,66 @@
       else button.removeAttribute("aria-current");
     });
     window.scrollTo({ top: 0, behavior: "auto" });
+    if (name === "devices") requestAnimationFrame(refreshDeviceTruncationTooltips);
+  }
+
+  function sortFieldValue(device, key) {
+    if (key === "hostname") return String(device.nickname || device.hostname || device.ip_address || "");
+    if (key === "avg_latency_ms") return device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms;
+    if (key === "max_latency_ms") return device.max_latency_ms ?? device.max_latency;
+    if (key === "packet_loss_pct") return device.packet_loss_pct ?? device.packet_loss;
+    return device[key] ?? "";
+  }
+
+  function syncDeviceSortControls() {
+    const select = document.getElementById("device-sort");
+    if (select && Array.from(select.options).some((option) => option.value === sortKey)) {
+      select.value = sortKey;
+    }
+    document.querySelectorAll(".th-sort").forEach((button) => {
+      const active = button.dataset.sortKey === sortKey;
+      button.classList.toggle("is-active", active);
+      const th = button.closest("th");
+      if (th) {
+        th.setAttribute("aria-sort", active ? (sortDirection === "desc" ? "descending" : "ascending") : "none");
+      }
+    });
+  }
+
+  function refreshDeviceTruncationTooltips() {
+    document.querySelectorAll("#device-rows .device-name, #device-rows .device-detail, #device-rows .mono-cell").forEach((element) => {
+      const fullText = element.dataset.fullText || "";
+      const truncated = Boolean(fullText) && element.scrollWidth > element.clientWidth + 1;
+      if (truncated) {
+        element.dataset.tooltip = fullText;
+        element.tabIndex = 0;
+      } else {
+        delete element.dataset.tooltip;
+        element.removeAttribute("tabindex");
+      }
+    });
   }
 
   function renderDevices() {
     const body = document.getElementById("device-rows");
     const template = document.getElementById("device-row-template");
     const search = document.getElementById("device-search").value.trim().toLowerCase();
-    const sortKey = document.getElementById("device-sort").value || "ip_address";
+    syncDeviceSortControls();
     const visible = devices.filter((device) =>
       [device.nickname, device.hostname, device.vendor, device.device_role, device.ip_address, device.mac_address]
         .join(" ").toLowerCase().includes(search)
     );
     visible.sort((a, b) => {
-      const left = number(a[sortKey]);
-      const right = number(b[sortKey]);
-      if (left !== null && right !== null) return left - right;
-      return String(a[sortKey] || "").localeCompare(String(b[sortKey] || ""), undefined, { numeric: true, sensitivity: "base" });
+      const rawA = sortFieldValue(a, sortKey);
+      const rawB = sortFieldValue(b, sortKey);
+      const left = number(rawA);
+      const right = number(rawB);
+      let comparison;
+      if (left !== null && right !== null) comparison = left - right;
+      else if (left !== null) comparison = -1;
+      else if (right !== null) comparison = 1;
+      else comparison = String(rawA || "").localeCompare(String(rawB || ""), undefined, { numeric: true, sensitivity: "base" });
+      return sortDirection === "desc" ? -comparison : comparison;
     });
     body.replaceChildren();
     if (!visible.length) {
@@ -645,7 +816,8 @@
       const mac = String(device.mac_address || "");
       row.dataset.ip = ip;
       row.dataset.mac = mac;
-      row.tabIndex = -1;
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
       const identity = row.querySelector(".device-identity");
       const badge = row.querySelector(".new-device-badge");
       identity.replaceChildren();
@@ -657,22 +829,36 @@
       typeIcon.innerHTML = icon(type);
       const labels = document.createElement("span");
       labels.className = "device-identity-labels";
-      const name = document.createElement("button");
-      name.type = "button";
+      const displayName = String(device.nickname || device.hostname || ip || "Unknown device");
+      const name = document.createElement("span");
       name.className = "device-name";
-      name.title = "Click to rename device";
-      name.textContent = String(device.nickname || device.hostname || ip || "Unknown device");
-      name.setAttribute("aria-label", `Edit nickname for ${name.textContent}`);
-      name.addEventListener("click", () => openNicknameEditor(device));
+      name.textContent = displayName;
+      name.dataset.fullText = displayName;
+      const detailText = String(device.vendor || device.device_role || typeLabels[type] || "Local device");
       const detail = document.createElement("span");
       detail.className = "device-detail";
-      detail.textContent = String(device.vendor || device.device_role || typeLabels[type] || "Local device");
+      detail.textContent = detailText;
+      detail.dataset.fullText = detailText;
       labels.append(name, detail);
       badge.hidden = !device.is_new;
+      if (device.is_new) badge.tabIndex = 0;
+      else badge.removeAttribute("tabindex");
       identity.append(typeIcon, labels, badge);
+      row.setAttribute(
+        "aria-label",
+        `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "unknown IP"}. Press Enter to rename.`,
+      );
+      row.addEventListener("click", () => openNicknameEditor(device));
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openNicknameEditor(device);
+        }
+      });
       const cells = row.querySelectorAll("td");
       cells[1].textContent = ip || "—";
       cells[2].textContent = mac || "—";
+      cells[2].dataset.fullText = mac || "";
       const average = number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms);
       const maximum = number(device.max_latency_ms ?? device.max_latency);
       const loss = number(device.packet_loss_pct ?? device.packet_loss);
@@ -699,6 +885,7 @@
       setPill(cells[7].querySelector(".status-pill"), status, style.tone);
       body.append(row);
     });
+    requestAnimationFrame(refreshDeviceTruncationTooltips);
   }
 
   function openNicknameEditor(device) {
@@ -706,6 +893,7 @@
       showActionStatus("This device has no known MAC address, so it cannot be renamed.", "warn");
       return;
     }
+    lastFocusedNicknameTrigger = document.activeElement;
     pendingNicknameDevice = device;
     const input = document.getElementById("nickname-input");
     document.getElementById("nickname-status").textContent = "";
@@ -721,17 +909,21 @@
     const button = document.getElementById("nickname-save-button");
     const message = document.getElementById("nickname-status");
     const nickname = document.getElementById("nickname-input").value.trim();
+    const savedMac = String(pendingNicknameDevice.mac_address || "");
     button.disabled = true;
-    message.textContent = "Saving nickname…";
+    message.textContent = "Saving name…";
     try {
-      const result = await getBridge().rename_device(String(pendingNicknameDevice.mac_address), nickname);
-      if (!result || result.status !== "saved") throw new Error(result && result.message || "The nickname could not be saved.");
+      const result = await getBridge().rename_device(savedMac, nickname);
+      if (!result || result.status !== "saved") throw new Error(result && result.message || "The device name could not be saved.");
       nicknames = result.nicknames || nicknames;
       pendingNicknameDevice.nickname = nickname;
       document.getElementById("nickname-modal").close();
       renderDevices();
+      const restoredRow = Array.from(document.querySelectorAll("#device-rows tr[data-mac]"))
+        .find((row) => row.dataset.mac === savedMac);
+      if (restoredRow) restoredRow.focus();
     } catch (error) {
-      message.textContent = error.message || "The nickname could not be saved.";
+      message.textContent = error.message || "The device name could not be saved.";
     } finally {
       button.disabled = false;
     }
@@ -884,7 +1076,7 @@
     const selected = select.value;
     const newDevices = devices.filter((device) => device.is_new);
     document.getElementById("security-new-devices").hidden = newDevices.length === 0;
-    setText("new-device-count", String(newDevices.length));
+    setText("new-device-heading", `${newDevices.length} new ${pluralize(newDevices.length, "device")}`);
     const saved = devices.filter((device) => Array.isArray(device.open_ports) && device.open_ports.length);
     let result = null;
     if (selected && securityResults.has(selected)) {
@@ -1087,7 +1279,8 @@
     }
     const cancelled = Boolean(payload.cancelled);
     setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
-    setText("scan-progress-label", cancelled ? `Scan stopped · ${devices.length} devices found` : `${devices.length} ${devices.length === 1 ? "device" : "devices"} found`);
+    const foundCount = `${devices.length} ${pluralize(devices.length, "device")} found`;
+    setText("scan-progress-label", cancelled ? `Scan stopped · ${foundCount}` : foundCount);
   }
 
   async function runTroubleshoot() {
@@ -1355,7 +1548,7 @@
             : safeTone === "info" ? "info-circle" : "alert-triangle",
       );
     }
-    setText("network-alert-title", safeTone === "bad" ? "Action could not complete" : "BLIP update");
+    setText("network-alert-title", safeTone === "bad" ? "Could not complete" : safeTone === "ok" ? "Done" : "Notice");
     setText("network-alert-message", message);
   }
 
@@ -1401,7 +1594,23 @@
     document.getElementById("export-html-button").addEventListener("click", () => exportReport("html"));
     document.getElementById("copy-summary-button").addEventListener("click", copySupportSummary);
     document.getElementById("device-search").addEventListener("input", renderDevices);
-    document.getElementById("device-sort").addEventListener("change", renderDevices);
+    document.getElementById("device-sort").addEventListener("change", (event) => {
+      sortKey = event.target.value || "ip_address";
+      sortDirection = "asc";
+      renderDevices();
+    });
+    document.querySelectorAll(".th-sort").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextKey = button.dataset.sortKey || "ip_address";
+        if (sortKey === nextKey) {
+          sortDirection = sortDirection === "asc" ? "desc" : "asc";
+        } else {
+          sortKey = nextKey;
+          sortDirection = "asc";
+        }
+        renderDevices();
+      });
+    });
     document.querySelectorAll("[data-trend-mode]").forEach((button) => {
       button.addEventListener("click", () => {
         trendMode = button.dataset.trendMode === "previous" ? "previous" : "typical";
@@ -1418,10 +1627,21 @@
     document.getElementById("troubleshoot-button").addEventListener("click", runTroubleshoot);
     document.getElementById("security-check-button").addEventListener("click", () => startPortScan(document.getElementById("security-device").value));
     document.getElementById("security-device").addEventListener("change", renderSecurity);
+    const nicknameModal = document.getElementById("nickname-modal");
     document.getElementById("nickname-form").addEventListener("submit", saveNickname);
     document.querySelectorAll("[data-nickname-cancel]").forEach((button) => {
-      button.addEventListener("click", () => document.getElementById("nickname-modal").close());
+      button.addEventListener("click", () => nicknameModal.close());
     });
+    nicknameModal.addEventListener("click", (event) => {
+      if (event.target === nicknameModal) nicknameModal.close();
+    });
+    nicknameModal.addEventListener("close", () => {
+      if (lastFocusedNicknameTrigger && typeof lastFocusedNicknameTrigger.focus === "function" && lastFocusedNicknameTrigger.isConnected) {
+        lastFocusedNicknameTrigger.focus();
+      }
+      lastFocusedNicknameTrigger = null;
+    });
+    initTooltips();
 
     window.addEventListener("blip:scan-started", () => setScanRunning(true));
     window.addEventListener("blip:scan-progress", (event) => handleScanProgress(event.detail || {}));

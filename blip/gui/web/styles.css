@@ -20,9 +20,9 @@
 
   /* Text */
   --text: #1C1C1E;
-  --text-secondary: rgba(28, 28, 30, 0.65);
-  --text-muted: rgba(28, 28, 30, 0.52);
-  --text-disabled: #AEAEB2;
+  --text-secondary: #48484A;
+  --text-muted: #5C5C60;
+  --text-disabled: #8E8E93;
   --text-on-primary: #FFFFFF;
 
   /* Single Primary System Tint */
@@ -31,30 +31,30 @@
   --primary-pressed: #005BB5;
   --primary-soft: rgba(0, 122, 255, 0.12);
   --primary-soft-border: rgba(0, 122, 255, 0.24);
-  --link: #007AFF;
+  --link: #0058B8;
 
-  /* Health Semantics */
+  /* Health Semantics (WCAG AA >= 4.5:1) */
   --ok-solid: #34C759;
-  --ok-fg: #1E7E34;
+  --ok-fg: #146C2E;
   --ok-bg: rgba(52, 199, 89, 0.14);
   --ok-border: rgba(52, 199, 89, 0.24);
 
   --warn-solid: #FF9500;
-  --warn-fg: #A35700;
+  --warn-fg: #8F4800;
   --warn-bg: rgba(255, 149, 0, 0.15);
   --warn-border: rgba(255, 149, 0, 0.25);
 
   --bad-solid: #FF3B30;
-  --bad-fg: #C81E1E;
+  --bad-fg: #B71C1C;
   --bad-bg: rgba(255, 59, 48, 0.13);
   --bad-border: rgba(255, 59, 48, 0.22);
 
   --info-solid: #007AFF;
-  --info-fg: #0062CC;
+  --info-fg: #0058B8;
   --info-bg: rgba(0, 122, 255, 0.12);
   --info-border: rgba(0, 122, 255, 0.22);
 
-  --neutral-fg: #636366;
+  --neutral-fg: #59595E;
   --neutral-bg: #ECECF1;
   --neutral-border: rgba(0, 0, 0, 0.08);
 
@@ -100,9 +100,9 @@
   --border-strong: rgba(255, 255, 255, 0.20);
 
   --text: #F5F5F7;
-  --text-secondary: rgba(245, 245, 247, 0.68);
-  --text-muted: rgba(245, 245, 247, 0.52);
-  --text-disabled: #636366;
+  --text-secondary: rgba(245, 245, 247, 0.78);
+  --text-muted: rgba(245, 245, 247, 0.62);
+  --text-disabled: #8E8E93;
   --text-on-primary: #FFFFFF;
 
   --primary: #0A84FF;
@@ -110,20 +110,20 @@
   --primary-pressed: #0066CC;
   --primary-soft: rgba(10, 132, 255, 0.18);
   --primary-soft-border: rgba(10, 132, 255, 0.34);
-  --link: #0A84FF;
+  --link: #64D2FF;
 
   --ok-solid: #30D158;
-  --ok-fg: #30D158;
+  --ok-fg: #4CE073;
   --ok-bg: rgba(48, 209, 88, 0.16);
   --ok-border: rgba(48, 209, 88, 0.28);
 
   --warn-solid: #FF9F0A;
-  --warn-fg: #FF9F0A;
+  --warn-fg: #FFB340;
   --warn-bg: rgba(255, 159, 10, 0.16);
   --warn-border: rgba(255, 159, 10, 0.28);
 
   --bad-solid: #FF453A;
-  --bad-fg: #FF453A;
+  --bad-fg: #FF7A72;
   --bad-bg: rgba(255, 69, 58, 0.16);
   --bad-border: rgba(255, 69, 58, 0.28);
 
@@ -132,7 +132,7 @@
   --info-bg: rgba(10, 132, 255, 0.18);
   --info-border: rgba(10, 132, 255, 0.32);
 
-  --neutral-fg: rgba(245, 245, 247, 0.68);
+  --neutral-fg: rgba(245, 245, 247, 0.76);
   --neutral-bg: #2C2C2E;
   --neutral-border: rgba(255, 255, 255, 0.10);
 
@@ -189,13 +189,24 @@ svg text {
   font-variant-numeric: tabular-nums;
 }
 
+:focus-visible,
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
-dialog:focus-visible {
+dialog:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.search-field:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.search-field input:focus-visible {
+  outline: 0;
 }
 
 [hidden] {
@@ -719,8 +730,9 @@ dialog:focus-visible {
 
 .new-device-badge {
   padding: 0 7px;
-  background: var(--primary);
-  color: var(--text-on-primary);
+  border: 1px solid var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-fg);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1890,12 +1902,51 @@ body.is-scanning .empty-state-overlay {
 }
 
 .devices-table th {
-  padding: 10px 8px;
+  padding: 8px;
   border-bottom: 1px solid var(--hairline);
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.th-sort,
+.th-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.th-sort:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.th-sort.is-active {
+  color: var(--primary);
+}
+
+.th-sort::after {
+  font-size: 10px;
+  opacity: 0;
+  content: "↑";
+}
+
+.th-sort.is-active::after {
+  opacity: 1;
+}
+
+.th-sort[data-sort-dir="desc"]::after {
+  content: "↓";
 }
 
 .devices-table td {
@@ -1916,8 +1967,18 @@ body.is-scanning .empty-state-overlay {
   padding-right: 4px;
 }
 
+.devices-table tbody tr:not(.empty-table-row) {
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
 .devices-table tbody tr:not(.empty-table-row):hover {
   background: var(--row-hover);
+}
+
+.devices-table tbody tr[role="button"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .devices-table tbody tr:last-child td {
@@ -3121,6 +3182,43 @@ body.is-scanning .empty-state-overlay {
   }
 }
 
+/* ==========================================================================
+   Accessible Floating Tooltips
+   ========================================================================== */
+
+.blip-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(28, 28, 30, 0.94);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+
+[data-theme="dark"] .blip-tooltip {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(44, 44, 46, 0.96);
+  color: #F5F5F7;
+}
+
+.blip-tooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3129,5 +3227,9 @@ body.is-scanning .empty-state-overlay {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .skeleton {
+    animation: none !important;
   }
 }
