@@ -1,6 +1,6 @@
 # BLIP Copilot Guardrails
 
-You are modifying **BLIP**, a portable Windows 11 (Python 3.12–3.13) desktop
+You are modifying **BLIP**, a portable Windows 11 (Python 3.11+) desktop
 network monitoring application. Follow every rule below strictly:
 
 ## 1. Exact Repo-Relative File Boundaries (Do NOT Duplicate Files)

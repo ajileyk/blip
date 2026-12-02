@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BLIP Network Monitor</title>
+  </head>
+  <body>
+    <main>
+      <h1>BLIP Network Monitor</h1>
+      <p id="bridge-status" role="status">Waiting for the local Python bridge…</p>
+    </main>
+    <script>
+      window.addEventListener("pywebviewready", async () => {
+        const status = document.getElementById("bridge-status");
+        try {
+          const state = await window.pywebview.api.get_initial_state();
+          status.textContent = `Bridge connected. ${state.latest_scan ? "Scan history loaded." : "Ready for your first scan."}`;
+        } catch (error) {
+          status.textContent = `Bridge check failed: ${error.message}`;
+        }
+      });
+    </script>
+  </body>
+</html>
