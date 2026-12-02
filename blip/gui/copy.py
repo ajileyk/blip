@@ -58,38 +58,33 @@ TECHNICAL_HELP = {
     },
 }
 
-HELP_MODAL_TITLE = "What do these numbers mean?"
-HELP_MODAL_INTRO = "Plain-English meanings for everything on screen."
+HELP_MODAL_TITLE = "Network Health Summary"
+HELP_MODAL_INTRO = "Plain-English breakdown of the five scores in this chart."
 HELP_ITEMS = (
     (
-        "Network Health Score",
-        "One number (0–100) that sums up how your network is doing.",
-        "Good: 85–100",
+        "Speed",
+        "How fast devices respond on average (Avg Latency).",
+        "Good: under 50 ms",
     ),
     (
-        "Latency (Avg / Max)",
-        "Avg latency is how long a device usually takes to answer. Max latency is the slowest answer; big jumps can cause stutters.",
-        "Good: average under 50 ms",
+        "Stability",
+        "How steady response times stay without sudden lag spikes (Max vs. Avg Latency).",
+        "Good: steady within ~30 ms",
     ),
     (
-        "Packet Loss",
-        "How many messages never got an answer. Even 1–2% can make calls glitchy.",
+        "Packet loss",
+        "How much data arrives without dropping; even 1–2% can glitch calls.",
         "Good: 0%",
     ),
     (
-        "Status (Healthy / Slow / Unreachable)",
-        "Responding normally / Responding slowly / Not responding",
-        "Good: Healthy",
+        "Device health",
+        "Share of discovered devices responding normally instead of slowing down or offline.",
+        "Good: 85% or higher",
     ),
     (
-        "Activity Readiness",
-        "Shows whether your connection is ready for calls, gaming, streaming, or browsing.",
-        "Good: Ready",
-    ),
-    (
-        "Open port / risk level",
-        "A door on a device that is accepting connections. Some doors should stay closed.",
-        "Good: only services you recognize",
+        "Security",
+        "Checks for unfamiliar new devices and risky open ports (like Telnet or exposed file sharing).",
+        "Good: 80% or higher",
     ),
 )
 MAC_ADDRESS_GLOSSARY = (

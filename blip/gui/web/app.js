@@ -6,10 +6,17 @@
   const AXES = [
     { key: "speed", label: "Speed" },
     { key: "stability", label: "Stability" },
-    { key: "packet_loss", label: "Packet Loss" },
-    { key: "device_health", label: "Device Health" },
+    { key: "packet_loss", label: "Packet loss" },
+    { key: "device_health", label: "Device health" },
     { key: "security", label: "Security" },
   ];
+  const AXIS_FALLBACK_TOOLTIPS = {
+    speed: "How fast devices respond on average (Avg Latency).",
+    stability: "How steady response times stay without sudden lag spikes.",
+    packet_loss: "How much data arrives without dropping.",
+    device_health: "Share of devices responding normally instead of slowing down or offline.",
+    security: "Checks for unfamiliar new devices and risky open ports.",
+  };
   const READINESS = [
     { key: "video_calls", label: "Video calls" },
     { key: "online_gaming", label: "Online gaming" },
@@ -74,6 +81,7 @@
   let sharedCopy = {};
   let glossaryItems = [];
   let insights = [];
+  let radarDetails = {};
   let trendMode = "typical";
   let sortKey = "ip_address";
   let sortDirection = "asc";
@@ -299,6 +307,7 @@
     sharedCopy = state.copy && typeof state.copy === "object" ? state.copy : {};
     glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
     insights = Array.isArray(state.insights) ? state.insights : [];
+    radarDetails = state.radar_details && typeof state.radar_details === "object" ? state.radar_details : {};
     renderSharedCopy();
     renderAll(state.radar_axes || {});
   }
@@ -325,7 +334,7 @@
     document.querySelectorAll("#help-modal .help-item").forEach((section, index) => {
       const item = items[index];
       if (!Array.isArray(item)) return;
-      [section.querySelector("h3"), section.querySelector("p"), section.querySelector("span")]
+      [section.querySelector("h3"), section.querySelector("p"), section.querySelector(".help-good-label") || section.querySelector("span")]
         .forEach((node, itemIndex) => {
           if (node && item[itemIndex] !== undefined) node.textContent = String(item[itemIndex]);
         });
@@ -498,7 +507,8 @@
     target.innerHTML = `<svg viewBox="0 0 320 208" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${axisLabels}${scorePolygon}${vertexDots}</svg>`;
     target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
     document.querySelectorAll(".radar-axis-row").forEach((row) => {
-      const value = latestScan ? number(axes[row.dataset.axis]) : null;
+      const axisKey = row.dataset.axis || "";
+      const value = latestScan ? number(axes[axisKey]) : null;
       const clamped = value === null ? null : Math.round(clamp(value, 0, 100));
       const label = row.querySelector("strong");
       const fill = row.querySelector(".radar-axis-track i");
@@ -506,6 +516,14 @@
       fill.style.width = clamped === null ? "0%" : `${clamped}%`;
       row.dataset.tone = clamped === null ? "neutral" : clamped < 50 ? "bad" : clamped < 70 ? "warn" : "ok";
       row.classList.toggle("is-empty", clamped === null);
+      const detail = radarDetails[axisKey];
+      const summary = latestScan && detail && detail.summary
+        ? String(detail.summary)
+        : (AXIS_FALLBACK_TOOLTIPS[axisKey] || "");
+      if (summary) {
+        row.dataset.tooltip = summary;
+        row.tabIndex = 0;
+      }
     });
   }
 
@@ -1270,6 +1288,9 @@
       actionPlan = payload.action_plan || {};
       if (payload.nicknames) nicknames = payload.nicknames;
       if (Array.isArray(payload.insights)) insights = payload.insights;
+      if (payload.radar_details && typeof payload.radar_details === "object") {
+        radarDetails = payload.radar_details;
+      }
       const score = actionPlan.health && actionPlan.health.score || latestScan.health_score;
       const id = payload.scan_id || latestScan.scan_id;
       if (score !== undefined && !trendPoints.some((item) => item.scan_id === id)) {

@@ -204,10 +204,10 @@
               class="help-trigger"
               id="help-open-button"
               type="button"
-              aria-label="Help: what do these numbers mean?"
+              aria-label="Help: Network Health Summary"
               aria-haspopup="dialog"
               aria-controls="help-modal"
-              data-tooltip="What do these numbers mean?"
+              data-tooltip="Explain Network Health Summary"
             >?</button>
           </div>
         </header>
@@ -348,7 +348,16 @@
                   <div>
                     <h3 id="radar-title">Network Health Summary</h3>
                   </div>
-                  <button class="icon-button" type="button" aria-label="Help with network health summary" data-help-open>
+                  <button
+                    class="icon-button"
+                    id="radar-help-button"
+                    type="button"
+                    aria-label="Help: what do the 5 radar axes mean?"
+                    aria-haspopup="dialog"
+                    aria-controls="help-modal"
+                    data-help-open
+                    data-tooltip="Explain the 5 health axes"
+                  >
                     <svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg>
                   </button>
                 </div>
@@ -898,8 +907,8 @@
       <span class="sheet-grabber" aria-hidden="true"></span>
       <div class="modal-header">
         <div>
-          <h2 id="help-title">What do these numbers mean?</h2>
-          <p id="help-intro">Plain-English meanings for everything on screen.</p>
+          <h2 id="help-title">Network Health Summary</h2>
+          <p id="help-intro">Plain-English breakdown of the five scores in this chart.</p>
         </div>
         <button class="icon-button modal-close" type="button" aria-label="Close help" data-help-close>
           <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
@@ -907,34 +916,54 @@
       </div>
       <div class="help-content">
         <section class="help-item">
-          <h3>Network Health Score</h3>
-          <p>One number (0–100) that sums up how your network is doing.</p>
-          <span>Good: 85–100</span>
+          <h3>Speed</h3>
+          <p>How fast devices respond on average (Avg Latency).</p>
+          <div class="help-item-meta">
+            <span class="status-pill status-ok">
+              <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+              <span class="help-good-label">Good: under 50 ms</span>
+            </span>
+          </div>
         </section>
         <section class="help-item">
-          <h3>Latency (Avg / Max)</h3>
-          <p>Avg latency is how long a device usually takes to answer. Max latency is the slowest answer; big jumps can cause stutters.</p>
-          <span>Good: average under 50 ms</span>
+          <h3>Stability</h3>
+          <p>How steady response times stay without sudden lag spikes (Max vs. Avg Latency).</p>
+          <div class="help-item-meta">
+            <span class="status-pill status-ok">
+              <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+              <span class="help-good-label">Good: steady within ~30 ms</span>
+            </span>
+          </div>
         </section>
         <section class="help-item">
-          <h3>Packet Loss</h3>
-          <p>How many messages never got an answer. Even 1–2% can make calls glitchy.</p>
-          <span>Good: 0%</span>
+          <h3>Packet loss</h3>
+          <p>How much data arrives without dropping; even 1–2% can glitch calls.</p>
+          <div class="help-item-meta">
+            <span class="status-pill status-ok">
+              <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+              <span class="help-good-label">Good: 0%</span>
+            </span>
+          </div>
         </section>
         <section class="help-item">
-          <h3>Status (Healthy / Slow / Unreachable)</h3>
-          <p>Responding normally / Responding slowly / Not responding.</p>
-          <span>Good: Healthy</span>
+          <h3>Device health</h3>
+          <p>Share of discovered devices responding normally instead of slowing down or offline.</p>
+          <div class="help-item-meta">
+            <span class="status-pill status-ok">
+              <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+              <span class="help-good-label">Good: 85% or higher</span>
+            </span>
+          </div>
         </section>
         <section class="help-item">
-          <h3>Activity Readiness</h3>
-          <p>Shows whether your connection is ready for calls, gaming, streaming, or browsing.</p>
-          <span>Good: Ready</span>
-        </section>
-        <section class="help-item">
-          <h3>Open port / risk level</h3>
-          <p>A door on a device that is accepting connections. Some doors should stay closed.</p>
-          <span>Good: only services you recognize</span>
+          <h3>Security</h3>
+          <p>Checks for unfamiliar new devices and risky open ports (like Telnet or exposed file sharing).</p>
+          <div class="help-item-meta">
+            <span class="status-pill status-ok">
+              <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span>
+              <span class="help-good-label">Good: 80% or higher</span>
+            </span>
+          </div>
         </section>
       </div>
       <div class="modal-footer">

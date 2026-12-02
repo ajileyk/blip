@@ -17,6 +17,7 @@ import threading
 import time
 
 from blip.core.analyzer import (
+    analyze_open_ports,
     calculate_statistics,
     classify_status,
     flag_new_devices,
@@ -40,17 +41,96 @@ from blip.reporting.report_generator import (
 logger = logging.getLogger(__name__)
 
 _HIGH_RISK_PORTS = {21, 23, 445, 3306, 3389, 5900}
+RADAR_AXES: tuple[tuple[str, str], ...] = (
+    ("speed", "Speed"),
+    ("stability", "Stability"),
+    ("packet_loss", "Packet loss"),
+    ("device_health", "Device health"),
+    ("security", "Security"),
+)
+
+
+def _normalize_ports(raw_ports: object) -> list[int]:
+    if not isinstance(raw_ports, (list, tuple, set)):
+        return []
+    ports: list[int] = []
+    for port in raw_ports:
+        try:
+            parsed = int(port)
+        except (TypeError, ValueError):
+            continue
+        if 0 < parsed <= 65535:
+            ports.append(parsed)
+    return ports
 
 
 def _risky_port_count(devices: list[dict[str, object]]) -> int:
     count = 0
     for device in devices:
-        for port in device.get("open_ports") or []:
-            try:
-                count += int(port) in _HIGH_RISK_PORTS
-            except (TypeError, ValueError):
-                continue
+        for port in _normalize_ports(device.get("open_ports")):
+            count += port in _HIGH_RISK_PORTS
     return count
+
+
+def _clamp_score(value: float) -> int:
+    return int(round(max(0.0, min(100.0, value))))
+
+
+def _speed_score(avg_latency_ms: float | None) -> int:
+    if avg_latency_ms is None:
+        return 0
+    if avg_latency_ms <= 10.0:
+        return 100
+    if avg_latency_ms <= 25.0:
+        return _clamp_score(100.0 - (avg_latency_ms - 10.0) * (5.0 / 15.0))
+    if avg_latency_ms <= 50.0:
+        return _clamp_score(95.0 - (avg_latency_ms - 25.0) * (15.0 / 25.0))
+    if avg_latency_ms <= 100.0:
+        return _clamp_score(80.0 - (avg_latency_ms - 50.0) * (30.0 / 50.0))
+    if avg_latency_ms <= 250.0:
+        return _clamp_score(50.0 - (avg_latency_ms - 100.0) * (50.0 / 150.0))
+    return 0
+
+
+def _stability_score(
+    avg_spread_ms: float | None,
+    worst_spread_ms: float | None,
+    worst_max_ms: float | None,
+) -> int:
+    if avg_spread_ms is None or worst_spread_ms is None or worst_max_ms is None:
+        return 0
+    effective_spread = avg_spread_ms * 0.5 + worst_spread_ms * 0.5
+    if effective_spread <= 10.0:
+        spread_score = 100.0 - effective_spread * 0.5
+    elif effective_spread <= 30.0:
+        spread_score = 95.0 - (effective_spread - 10.0) * 0.75
+    elif effective_spread <= 100.0:
+        spread_score = 80.0 - (effective_spread - 30.0) * (45.0 / 70.0)
+    else:
+        spread_score = max(0.0, 35.0 - (effective_spread - 100.0) * 0.35)
+    spike_penalty = min(30.0, max(0.0, worst_max_ms - 80.0) * 0.15)
+    return _clamp_score(spread_score - spike_penalty)
+
+
+def _packet_loss_score(
+    avg_loss_pct: float | None,
+    worst_loss_pct: float | None,
+    reachable_count: int,
+) -> int:
+    if avg_loss_pct is None or worst_loss_pct is None or reachable_count == 0:
+        return 0
+    effective_loss = avg_loss_pct * 0.6 + worst_loss_pct * 0.4
+    if effective_loss <= 0.0:
+        return 100
+    if effective_loss <= 1.0:
+        return _clamp_score(100.0 - effective_loss * 15.0)
+    if effective_loss <= 5.0:
+        return _clamp_score(85.0 - (effective_loss - 1.0) * (35.0 / 4.0))
+    if effective_loss <= 15.0:
+        return _clamp_score(50.0 - (effective_loss - 5.0) * (30.0 / 10.0))
+    if effective_loss < 30.0:
+        return _clamp_score(20.0 - (effective_loss - 15.0) * (20.0 / 15.0))
+    return 0
 
 
 def _number(value: object) -> float | None:
@@ -93,40 +173,160 @@ def _device_values(
     return values
 
 
-def compute_radar_axes(devices: list[dict[str, object]]) -> dict[str, int]:
-    """Return normalized 0–100 scores for the five UI radar axes."""
-    latencies = _device_values(
-        devices, "avg_latency_ms", "avg_latency", "latency_ms"
-    )
-    maximums = _device_values(devices, "max_latency_ms", "max_latency")
-    losses = _device_values(devices, "packet_loss_pct", "packet_loss")
+def _evaluate_radar(
+    devices: list[dict[str, object]],
+) -> tuple[dict[str, int], dict[str, dict[str, object]]]:
+    if not devices:
+        empty_scores = {key: 0 for key, _ in RADAR_AXES}
+        empty_summaries = {
+            "speed": "Run a scan to measure average response speed.",
+            "stability": "Run a scan to measure latency spikes and jitter.",
+            "packet_loss": "Run a scan to check for dropped network checks.",
+            "device_health": "Run a scan to check how many devices are healthy.",
+            "security": "Run a scan to check for new devices and risky open ports.",
+        }
+        empty_details = {
+            key: {"label": label, "score": 0, "summary": empty_summaries[key]}
+            for key, label in RADAR_AXES
+        }
+        return empty_scores, empty_details
 
-    average_latency = sum(latencies) / len(latencies) if latencies else None
-    average_loss = sum(losses) / len(losses) if losses else 0.0
-    average_maximum = sum(maximums) / len(maximums) if maximums else average_latency
-    if average_latency is None:
-        speed = 0 if devices else 100
-        stability = 0 if devices else 100
-    else:
-        speed = round(max(0.0, 100.0 - min(100.0, average_latency) * 0.8))
-        jitter = max(0.0, (average_maximum or average_latency) - average_latency)
-        stability = round(max(0.0, 100.0 - min(100.0, jitter * 2)))
+    reachable_latencies: list[float] = []
+    reachable_maximums: list[float] = []
+    jitter_spreads: list[float] = []
+    losses: list[float] = []
+    healthy_count = 0
+    slow_count = 0
+    unreachable_count = 0
+    health_weight_sum = 0.0
+    high_risk_ports = 0
+    medium_risk_ports = 0
+    new_devices = 0
 
-    reachable = sum(
-        1
-        for device in devices
-        if str(device.get("status", "")).lower() != "unreachable"
-        and (_number(device.get("packet_loss_pct", device.get("packet_loss"))) or 0) < 100
+    for device in devices:
+        raw_loss = _metric_value(device, "packet_loss_pct", "packet_loss")
+        loss = min(100.0, max(0.0, raw_loss)) if raw_loss is not None else 0.0
+        avg = _metric_value(device, "avg_latency_ms", "avg_latency", "latency_ms")
+        if avg is not None and avg < 0.0:
+            avg = 0.0
+        maximum = _metric_value(device, "max_latency_ms", "max_latency")
+        if maximum is not None and maximum < 0.0:
+            maximum = 0.0
+
+        status = str(device.get("status", "")).strip().lower()
+        reachable = (
+            device.get("host_up") is not False
+            and status != "unreachable"
+            and loss < 100.0
+        )
+        losses.append(100.0 if not reachable else loss)
+
+        if not reachable:
+            unreachable_count += 1
+        elif status == "slow" or loss > 0.0 or (avg is not None and avg >= 100.0):
+            slow_count += 1
+            health_weight_sum += 0.5
+        else:
+            healthy_count += 1
+            health_weight_sum += 1.0
+
+        if reachable and avg is not None:
+            resolved_max = max(avg, maximum) if maximum is not None else avg
+            reachable_latencies.append(avg)
+            reachable_maximums.append(resolved_max)
+            jitter_spreads.append(max(0.0, resolved_max - avg))
+
+        for advisory in analyze_open_ports(_normalize_ports(device.get("open_ports"))):
+            if advisory["risk"] == "High":
+                high_risk_ports += 1
+            elif advisory["risk"] == "Medium":
+                medium_risk_ports += 1
+        if device.get("is_new"):
+            new_devices += 1
+
+    reachable_count = len(devices) - unreachable_count
+    avg_latency = (
+        sum(reachable_latencies) / len(reachable_latencies)
+        if reachable_latencies
+        else None
     )
-    health = round(reachable / len(devices) * 100) if devices else 100
-    risky_ports = _risky_port_count(devices)
-    return {
+    avg_spread = (
+        sum(jitter_spreads) / len(jitter_spreads) if jitter_spreads else None
+    )
+    worst_spread = max(jitter_spreads) if jitter_spreads else None
+    worst_max = max(reachable_maximums) if reachable_maximums else None
+    avg_loss = sum(losses) / len(losses)
+    worst_loss = max(losses)
+
+    speed = _speed_score(avg_latency)
+    stability = _stability_score(avg_spread, worst_spread, worst_max)
+    packet_loss = _packet_loss_score(avg_loss, worst_loss, reachable_count)
+    device_health = _clamp_score(health_weight_sum / len(devices) * 100.0)
+    security = _clamp_score(
+        100.0
+        - high_risk_ports * 25.0
+        - medium_risk_ports * 10.0
+        - new_devices * 15.0
+    )
+
+    scores = {
         "speed": speed,
         "stability": stability,
-        "packet_loss": round(max(0.0, 100.0 - min(100.0, max(0.0, average_loss)))),
-        "device_health": health,
-        "security": max(0, 100 - risky_ports * 25),
+        "packet_loss": packet_loss,
+        "device_health": device_health,
+        "security": security,
     }
+    dev_word = "device" if len(reachable_latencies) == 1 else "devices"
+    new_word = "new device" if new_devices == 1 else "new devices"
+    summaries = {
+        "speed": (
+            f"Average latency: {avg_latency:.1f} ms across {len(reachable_latencies)} {dev_word}."
+            if avg_latency is not None
+            else "No reachable devices responded with latency measurements."
+        ),
+        "stability": (
+            f"Average spike spread: {avg_spread:.1f} ms (worst peak {worst_max:.0f} ms)."
+            if avg_spread is not None and worst_max is not None
+            else "No reachable latency stability data available."
+        ),
+        "packet_loss": (
+            f"Average loss: {avg_loss:.1f}% (worst {worst_loss:.1f}%)."
+            if reachable_count
+            else "All tested devices were unreachable (100% loss)."
+        ),
+        "device_health": (
+            f"{healthy_count} healthy, {slow_count} slow, {unreachable_count} unreachable."
+        ),
+        "security": (
+            f"{high_risk_ports} high-risk ports, {medium_risk_ports} medium-risk ports, "
+            f"{new_devices} {new_word}."
+            if high_risk_ports or medium_risk_ports or new_devices
+            else "No new devices or risky open ports detected."
+        ),
+    }
+    details = {
+        key: {
+            "label": label,
+            "score": scores[key],
+            "summary": summaries[key],
+        }
+        for key, label in RADAR_AXES
+    }
+    return scores, details
+
+
+def compute_radar_axes(devices: list[dict[str, object]]) -> dict[str, int]:
+    """Return normalized 0–100 scores for the five UI radar axes."""
+    scores, _ = _evaluate_radar(devices)
+    return scores
+
+
+def compute_radar_details(
+    devices: list[dict[str, object]],
+) -> dict[str, dict[str, object]]:
+    """Return axis labels, clamped 0–100 scores, and factual summaries."""
+    _, details = _evaluate_radar(devices)
+    return details
 
 
 def build_insights(devices: list[dict[str, object]]) -> list[str]:
@@ -268,13 +468,15 @@ class _ApiController:
                     "score": score,
                 }
             )
+        radar_axes, radar_details = _evaluate_radar(devices)
         return {
             "latest_scan": current_scan,
             "history": history or [],
             "trend_points": trend_points,
             "nicknames": nicknames,
             "action_plan": action_plan,
-            "radar_axes": compute_radar_axes(devices),
+            "radar_axes": radar_axes,
+            "radar_details": radar_details,
             "insights": build_insights(devices),
         }
 

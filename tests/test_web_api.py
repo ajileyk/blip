@@ -10,9 +10,11 @@ from blip.database.db_manager import DatabaseManager
 import blip.gui.web_api as web_api_module
 import blip.gui.web_window as web_window
 from blip.gui.web_api import (
+    RADAR_AXES,
     BlipWebApi,
     build_insights,
     compute_radar_axes,
+    compute_radar_details,
     infer_device_type,
 )
 
@@ -62,11 +64,11 @@ def test_radar_insights_and_device_type_helpers() -> None:
     }]
 
     assert compute_radar_axes(devices) == {
-        "speed": 84,
-        "stability": 80,
+        "speed": 97,
+        "stability": 95,
         "packet_loss": 100,
         "device_health": 100,
-        "security": 75,
+        "security": 60,
     }
     assert infer_device_type(devices[0]) == "tv"
     assert any("new device" in item.lower() for item in build_insights(devices))
@@ -80,11 +82,11 @@ def test_radar_insights_and_device_type_helpers() -> None:
         pytest.param(
             [],
             {
-                "speed": 100,
-                "stability": 100,
-                "packet_loss": 100,
-                "device_health": 100,
-                "security": 100,
+                "speed": 0,
+                "stability": 0,
+                "packet_loss": 0,
+                "device_health": 0,
+                "security": 0,
             },
             id="empty",
         ),
@@ -97,8 +99,8 @@ def test_radar_insights_and_device_type_helpers() -> None:
                 "open_ports": [],
             }],
             {
-                "speed": 84,
-                "stability": 80,
+                "speed": 97,
+                "stability": 95,
                 "packet_loss": 100,
                 "device_health": 100,
                 "security": 100,
@@ -114,10 +116,10 @@ def test_radar_insights_and_device_type_helpers() -> None:
                 "open_ports": [23],
             }],
             {
-                "speed": 20,
-                "stability": 0,
-                "packet_loss": 75,
-                "device_health": 100,
+                "speed": 33,
+                "stability": 4,
+                "packet_loss": 7,
+                "device_health": 50,
                 "security": 75,
             },
             id="slow",
@@ -153,7 +155,122 @@ def test_radar_axes_cover_network_states_and_stay_bounded(
         "device_health",
         "security",
     }
-    assert all(0 <= score <= 100 for score in axes.values())
+    assert all(isinstance(score, int) and 0 <= score <= 100 for score in axes.values())
+
+
+def test_radar_axes_detailed_network_signals_and_help_copy(tmp_path) -> None:
+    empty_details = compute_radar_details([])
+    assert [empty_details[key]["label"] for key, _ in RADAR_AXES] == [
+        "Speed",
+        "Stability",
+        "Packet loss",
+        "Device health",
+        "Security",
+    ]
+    assert all(detail["score"] == 0 and detail["summary"] for detail in empty_details.values())
+
+    fast_lan = compute_radar_axes([
+        {
+            "avg_latency_ms": 12,
+            "max_latency_ms": 18,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [443],
+            "is_new": False,
+        },
+        {
+            "avg_latency_ms": 18,
+            "max_latency_ms": 24,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [],
+            "is_new": False,
+        },
+    ])
+    assert all(score >= 95 for score in fast_lan.values())
+
+    spiky_lan = compute_radar_axes([{
+        "avg_latency_ms": 15,
+        "max_latency_ms": 160,
+        "packet_loss_pct": 0,
+        "status": "Healthy",
+        "open_ports": [],
+    }])
+    assert spiky_lan["speed"] >= 95
+    assert spiky_lan["stability"] < 25
+    assert spiky_lan["stability"] < spiky_lan["speed"]
+
+    loss_0 = compute_radar_axes([{
+        "avg_latency_ms": 20,
+        "max_latency_ms": 25,
+        "packet_loss_pct": 0,
+        "status": "Healthy",
+    }])
+    loss_1 = compute_radar_axes([{
+        "avg_latency_ms": 20,
+        "max_latency_ms": 25,
+        "packet_loss_pct": 1,
+        "status": "Slow",
+    }])
+    loss_5 = compute_radar_axes([{
+        "avg_latency_ms": 20,
+        "max_latency_ms": 25,
+        "packet_loss_pct": 5,
+        "status": "Slow",
+    }])
+    loss_35 = compute_radar_axes([{
+        "avg_latency_ms": 20,
+        "max_latency_ms": 25,
+        "packet_loss_pct": 35,
+        "status": "Slow",
+    }])
+    assert loss_0["packet_loss"] == 100
+    assert 80 <= loss_1["packet_loss"] < 95
+    assert 40 <= loss_5["packet_loss"] <= 55
+    assert loss_35["packet_loss"] == 0
+    assert loss_0["packet_loss"] > loss_1["packet_loss"] > loss_5["packet_loss"] > loss_35["packet_loss"]
+
+    mixed_health = compute_radar_axes([
+        {"avg_latency_ms": 15, "max_latency_ms": 20, "packet_loss_pct": 0, "status": "Healthy"},
+        {"status": "Unreachable", "packet_loss_pct": 100},
+    ])
+    slow_mix = compute_radar_axes([
+        {"avg_latency_ms": 15, "max_latency_ms": 20, "packet_loss_pct": 0, "status": "Healthy"},
+        {"avg_latency_ms": 120, "max_latency_ms": 140, "packet_loss_pct": 0, "status": "Slow"},
+    ])
+    assert slow_mix["device_health"] == 75
+    assert mixed_health["device_health"] == 50
+
+    medium_only = compute_radar_axes([
+        {"avg_latency_ms": 15, "status": "Healthy", "open_ports": [22], "is_new": False}
+    ])
+    new_only = compute_radar_axes([
+        {"avg_latency_ms": 15, "status": "Healthy", "open_ports": [], "is_new": True}
+    ])
+    high_and_new = compute_radar_axes([
+        {"avg_latency_ms": 15, "status": "Healthy", "open_ports": [23, 445], "is_new": True}
+    ])
+    clamped_security = compute_radar_axes([
+        {"avg_latency_ms": 15, "status": "Healthy", "open_ports": [21, 23, 445, 3389, 5900], "is_new": True}
+    ])
+    assert medium_only["security"] == 90
+    assert new_only["security"] == 85
+    assert high_and_new["security"] == 35
+    assert clamped_security["security"] == 0
+
+    api = BlipWebApi(DatabaseManager(tmp_path / "radar-help.db"))
+    try:
+        state = api.get_initial_state()
+    finally:
+        api.shutdown()
+    assert tuple(item[0] for item in state["copy"]["help_items"]) == (
+        "Speed",
+        "Stability",
+        "Packet loss",
+        "Device health",
+        "Security",
+    )
+    assert set(state["radar_details"]) == {key for key, _ in RADAR_AXES}
 
 
 @pytest.mark.parametrize(
