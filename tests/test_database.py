@@ -33,3 +33,94 @@ def test_save_and_fetch_scan(tmp_path) -> None:
     assert latest is not None
     assert latest["subnet"] == "192.168.1.0/24"
     assert latest["devices"][0]["open_ports"] == [80]
+
+
+def test_initialize_migrates_existing_database_without_losing_rows(tmp_path) -> None:
+    path = tmp_path / "history.db"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scan_id TEXT,
+                timestamp TEXT,
+                subnet TEXT,
+                duration_sec REAL
+            );
+            CREATE TABLE devices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scan_id INTEGER NOT NULL,
+                ip_address TEXT NOT NULL,
+                mac_address TEXT
+            );
+            INSERT INTO scans (scan_id, timestamp, subnet, duration_sec)
+            VALUES ('old-scan', '2025-01-01T00:00:00+00:00', '192.168.1.0/24', 1);
+            INSERT INTO devices (scan_id, ip_address, mac_address)
+            VALUES (1, '192.168.1.2', 'aa:bb:cc:dd:ee:ff');
+            """
+        )
+
+    database = DatabaseManager(path)
+    database.initialize()
+    database.save_scan("192.168.1.0/24", [], scan_id="new-scan")
+
+    with sqlite3.connect(path) as connection:
+        scan_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(scans)")
+        }
+        device_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(devices)")
+        }
+        old_row = connection.execute(
+            "SELECT scan_id, subnet FROM scans WHERE scan_id = 'old-scan'"
+        ).fetchone()
+        old_device = connection.execute(
+            "SELECT ip_address FROM devices WHERE scan_id = 1"
+        ).fetchone()
+    assert {"health_score", "avg_latency", "packet_loss"} <= scan_columns
+    assert {"vendor", "device_role", "is_new"} <= device_columns
+    assert old_row == ("old-scan", "192.168.1.0/24")
+    assert old_device == ("192.168.1.2",)
+
+
+def test_device_profiles_and_previous_scan_summary(tmp_path) -> None:
+    database = DatabaseManager(tmp_path / "history.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [{
+            "ip_address": "192.168.1.2",
+            "mac_address": "AA-BB-CC-DD-EE-FF",
+            "avg_latency_ms": 12,
+            "packet_loss_pct": 5,
+        }],
+        scan_id="first",
+        health_score=90,
+        avg_latency=12,
+        packet_loss=5,
+    )
+    database.set_device_nickname("AA-BB-CC-DD-EE-FF", "Living Room TV")
+    database.upsert_device_profiles(
+        [{
+            "mac_address": "aa:bb:cc:dd:ee:ff",
+            "vendor": "Example Vendor",
+        }],
+        "2025-01-02T00:00:00+00:00",
+    )
+    database.save_scan("192.168.1.0/24", [], scan_id="second")
+
+    assert database.get_known_macs() == {"aa:bb:cc:dd:ee:ff"}
+    assert database.get_nicknames() == {
+        "aa:bb:cc:dd:ee:ff": "Living Room TV"
+    }
+    previous = database.get_previous_scan_summary(exclude_scan_id="second")
+    assert previous is not None
+    assert previous["scan_id"] == "first"
+    assert previous["health_score"] == 90
+    assert previous["avg_latency"] == 12
+    assert previous["packet_loss"] == 5
+    with database.connect() as connection:
+        profile = connection.execute(
+            "SELECT vendor, first_seen, last_seen FROM device_profiles"
+        ).fetchone()
+    assert profile["vendor"] == "Example Vendor"
+    assert profile["first_seen"] != profile["last_seen"]

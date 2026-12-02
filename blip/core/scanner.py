@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
 import subprocess
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
+
+from .oui_lookup import lookup_vendor
+
+logger = logging.getLogger(__name__)
 
 try:
     import psutil
@@ -100,7 +106,12 @@ def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
     started = time.perf_counter()
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, check=False, timeout=timeout + 1
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout + 1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -144,7 +155,12 @@ def arp_lookup() -> dict[str, str]:
     """Parse Windows ``arp -a`` output into IPv4-to-MAC mappings."""
     try:
         output = subprocess.run(
-            ["arp", "-a"], capture_output=True, text=True, check=False, timeout=5
+            ["arp", "-a"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return {}
@@ -166,30 +182,89 @@ def _hostname(ip_address: str) -> str:
         return "Unknown"
 
 
-def discover_devices(network: str, max_workers: int = 64) -> list[dict[str, object]]:
+def discover_devices(
+    network: str,
+    max_workers: int = 64,
+    progress_cb: Callable[[int, int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[dict[str, object]]:
     """Discover responding hosts on a private subnet with metrics and identities."""
     parsed = validate_scan_network(network)
     addresses = [str(address) for address in parsed.hosts()]
     arp = arp_lookup()
     devices: list[dict[str, object]] = []
     workers = min(max(1, max_workers), max(1, len(addresses)))
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(ping_metrics, address, 1, 1.0): address for address in addresses}
-        for future in as_completed(futures):
-            metrics = future.result()
-            if metrics["packet_loss_pct"] == 100:
-                continue
-            address = futures[future]
-            metrics.update(
-                {
-                    "ip_address": address,
-                    "mac_address": arp.get(address, "Unknown"),
-                    "hostname": _hostname(address),
-                    "latency_ms": metrics["avg_latency_ms"],
-                    "packet_loss": metrics["packet_loss_pct"],
-                }
-            )
-            devices.append(metrics)
+    if not addresses:
+        return devices
+
+    from .troubleshooter import get_default_gateway
+
+    local_ip = get_local_network_info().ip_address
+    gateway = get_default_gateway()
+    executor = ThreadPoolExecutor(max_workers=workers)
+    futures: dict[Future[dict[str, object]], str] = {}
+    address_iter = iter(addresses)
+    completed = 0
+    cancelled = False
+
+    def submit_next() -> bool:
+        if cancel_event is not None and cancel_event.is_set():
+            return False
+        try:
+            address = next(address_iter)
+        except StopIteration:
+            return False
+        future = executor.submit(ping_metrics, address, 1, 1.0)
+        futures[future] = address
+        return True
+
+    try:
+        for _ in range(workers):
+            if not submit_next():
+                break
+        while futures:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
+            finished, _ = wait(futures, timeout=0.1, return_when=FIRST_COMPLETED)
+            for future in finished:
+                address = futures.pop(future)
+                metrics = future.result()
+                completed += 1
+                if metrics["packet_loss_pct"] != 100:
+                    mac_address = arp.get(address, "Unknown")
+                    device_role = (
+                        "This PC"
+                        if address == local_ip
+                        else "Main Router"
+                        if gateway is not None and address == gateway
+                        else "Local Device"
+                    )
+                    metrics.update(
+                        {
+                            "ip_address": address,
+                            "mac_address": mac_address,
+                            "hostname": _hostname(address),
+                            "latency_ms": metrics["avg_latency_ms"],
+                            "packet_loss": metrics["packet_loss_pct"],
+                            "vendor": lookup_vendor(mac_address),
+                            "device_role": device_role,
+                        }
+                    )
+                    devices.append(metrics)
+                if progress_cb is not None:
+                    try:
+                        progress_cb(completed, len(addresses), len(devices))
+                    except RuntimeError:
+                        logger.exception("Device scan progress callback failed")
+                submit_next()
+    finally:
+        if cancelled:
+            for future in futures:
+                future.cancel()
+            executor.shutdown(wait=False, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
     return sorted(devices, key=lambda device: str(device["ip_address"]))
 
 

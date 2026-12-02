@@ -32,7 +32,10 @@ class DatabaseManager:
                     subnet TEXT,
                     duration_sec REAL DEFAULT 0,
                     started_at TEXT,
-                    network TEXT
+                    network TEXT,
+                    health_score INTEGER,
+                    avg_latency REAL,
+                    packet_loss REAL
                 );
                 CREATE TABLE IF NOT EXISTS devices (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,7 +49,17 @@ class DatabaseManager:
                     status TEXT DEFAULT 'Unreachable',
                     open_ports TEXT DEFAULT '[]',
                     latency_ms REAL,
+                    vendor TEXT,
+                    device_role TEXT,
+                    is_new INTEGER DEFAULT 0,
                     FOREIGN KEY (scan_id) REFERENCES scans (id)
+                );
+                CREATE TABLE IF NOT EXISTS device_profiles (
+                    mac_address TEXT PRIMARY KEY,
+                    nickname TEXT,
+                    vendor TEXT,
+                    first_seen TEXT,
+                    last_seen TEXT
                 );
                 """
             )
@@ -60,13 +73,24 @@ class DatabaseManager:
                 "timestamp": "TEXT",
                 "subnet": "TEXT",
                 "duration_sec": "REAL DEFAULT 0",
+                "started_at": "TEXT",
+                "network": "TEXT",
+                "health_score": "INTEGER",
+                "avg_latency": "REAL",
+                "packet_loss": "REAL",
             },
             "devices": {
                 "hostname": "TEXT DEFAULT 'Unknown'",
+                "mac_address": "TEXT DEFAULT 'Unknown'",
                 "avg_latency": "REAL",
                 "max_latency": "REAL",
+                "packet_loss": "REAL DEFAULT 0",
                 "status": "TEXT DEFAULT 'Unreachable'",
                 "open_ports": "TEXT DEFAULT '[]'",
+                "latency_ms": "REAL",
+                "vendor": "TEXT",
+                "device_role": "TEXT",
+                "is_new": "INTEGER DEFAULT 0",
             },
         }
         for table, additions in columns.items():
@@ -81,6 +105,9 @@ class DatabaseManager:
         devices: Iterable[dict[str, object]],
         duration_sec: float = 0,
         scan_id: str | None = None,
+        health_score: int | None = None,
+        avg_latency: float | None = None,
+        packet_loss: float | None = None,
     ) -> int:
         """Persist a scan session and its device rows, returning the SQLite ID."""
         self.initialize()
@@ -88,9 +115,21 @@ class DatabaseManager:
         timestamp = datetime.now(timezone.utc).isoformat()
         with self.connect() as connection:
             cursor = connection.execute(
-                "INSERT INTO scans (scan_id, timestamp, subnet, duration_sec, started_at, network) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (identifier, timestamp, subnet, duration_sec, timestamp, subnet),
+                "INSERT INTO scans "
+                "(scan_id, timestamp, subnet, duration_sec, started_at, network, "
+                "health_score, avg_latency, packet_loss) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    identifier,
+                    timestamp,
+                    subnet,
+                    duration_sec,
+                    timestamp,
+                    subnet,
+                    health_score,
+                    avg_latency,
+                    packet_loss,
+                ),
             )
             row_id = int(cursor.lastrowid)
             for device in devices:
@@ -98,8 +137,8 @@ class DatabaseManager:
                     """
                     INSERT INTO devices
                     (scan_id, ip_address, hostname, mac_address, avg_latency, max_latency,
-                     packet_loss, status, open_ports, latency_ms)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     packet_loss, status, open_ports, latency_ms, vendor, device_role, is_new)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         row_id,
@@ -112,6 +151,9 @@ class DatabaseManager:
                         str(device.get("status", "Unreachable")),
                         json.dumps(device.get("open_ports", [])),
                         device.get("latency_ms", device.get("avg_latency_ms")),
+                        str(device.get("vendor") or "Unknown Vendor"),
+                        str(device.get("device_role") or "Local Device"),
+                        int(bool(device.get("is_new", False))),
                     ),
                 )
             return row_id
@@ -145,3 +187,104 @@ class DatabaseManager:
                 item["devices"] = rows
                 result.append(item)
             return result
+
+    def get_known_macs(self) -> set[str]:
+        """Return MAC addresses with a persisted device profile."""
+        self.initialize()
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT mac_address FROM device_profiles"
+            ).fetchall()
+            return {str(row["mac_address"]) for row in rows}
+
+    def get_nicknames(self) -> dict[str, str]:
+        """Return saved non-empty nicknames keyed by normalized MAC address."""
+        self.initialize()
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT mac_address, nickname FROM device_profiles "
+                "WHERE nickname IS NOT NULL AND nickname != ''"
+            ).fetchall()
+            return {
+                str(row["mac_address"]): str(row["nickname"])
+                for row in rows
+            }
+
+    def set_device_nickname(self, mac_address: str, nickname: str) -> None:
+        """Create or update a device profile nickname."""
+        self.initialize()
+        mac = self._normalize_mac(mac_address)
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO device_profiles (mac_address, nickname, first_seen, last_seen)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(mac_address) DO UPDATE SET
+                    nickname = excluded.nickname,
+                    last_seen = excluded.last_seen
+                """,
+                (mac, nickname, timestamp, timestamp),
+            )
+
+    def upsert_device_profiles(
+        self, devices: list[dict[str, object]], timestamp: str
+    ) -> None:
+        """Update first/last-seen profiles while preserving saved nicknames."""
+        self.initialize()
+        with self.connect() as connection:
+            for device in devices:
+                raw_mac = device.get("mac_address")
+                if raw_mac is None:
+                    continue
+                mac = self._normalize_mac(str(raw_mac))
+                if not mac or mac == "unknown":
+                    continue
+                raw_vendor = device.get("vendor")
+                vendor = str(raw_vendor) if raw_vendor else None
+                connection.execute(
+                    """
+                    INSERT INTO device_profiles
+                    (mac_address, vendor, first_seen, last_seen)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(mac_address) DO UPDATE SET
+                    vendor = CASE
+                        WHEN excluded.vendor IS NOT NULL
+                            AND excluded.vendor != 'Unknown Vendor'
+                        THEN excluded.vendor
+                        ELSE device_profiles.vendor
+                    END,
+                    last_seen = excluded.last_seen
+                    """,
+                    (mac, vendor, timestamp, timestamp),
+                )
+
+    def get_previous_scan_summary(
+        self, exclude_scan_id: str | None = None
+    ) -> dict[str, object] | None:
+        """Return aggregate metrics for the most recent eligible scan."""
+        self.initialize()
+        query = """
+            SELECT s.scan_id, s.timestamp, s.subnet, s.health_score,
+                   COALESCE(s.avg_latency, AVG(d.avg_latency)) AS avg_latency,
+                   COALESCE(s.packet_loss, AVG(d.packet_loss)) AS packet_loss,
+                   COUNT(d.id) AS device_count
+            FROM scans AS s
+            LEFT JOIN devices AS d ON d.scan_id = s.id
+        """
+        parameters: tuple[str, ...] = ()
+        if exclude_scan_id is not None:
+            query += " WHERE s.scan_id IS NULL OR s.scan_id != ?"
+            parameters = (exclude_scan_id,)
+        query += """
+            GROUP BY s.id
+            ORDER BY COALESCE(s.timestamp, s.started_at) DESC, s.id DESC
+            LIMIT 1
+        """
+        with self.connect() as connection:
+            row = connection.execute(query, parameters).fetchone()
+            return dict(row) if row is not None else None
+
+    @staticmethod
+    def _normalize_mac(mac_address: str) -> str:
+        return mac_address.strip().lower().replace("-", ":")
