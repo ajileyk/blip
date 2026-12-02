@@ -325,21 +325,107 @@ def test_insights_include_plain_english_positive_warning_and_critical_rows() -> 
 def test_initial_state_and_rename_result_are_json_safe_and_persisted(tmp_path) -> None:
     database = DatabaseManager(tmp_path / "history.db")
     api = BlipWebApi(database)
-    mac = "aa:bb:cc:dd:ee:ff"
+    mac = "aa-bb-cc-dd-ee-ff"
+    expected_mac = "AA:BB:CC:DD:EE:FF"
     try:
         state = api.get_initial_state()
         json.dumps(state)
 
+        invalid = api.rename_device("Unknown", "Bad Device")
+        assert invalid["status"] == "error"
+
         result = api.rename_device(mac, "Office laptop")
 
-        assert result == {
-            "status": "saved",
-            "nicknames": {mac: "Office laptop"},
-        }
+        assert result["status"] == "saved"
+        assert result["mac_address"] == expected_mac
+        assert result["nickname"] == "Office laptop"
+        assert result["nicknames"] == {expected_mac: "Office laptop"}
+        assert result["devices"] == []
         json.dumps(result)
-        assert database.get_nicknames() == {mac: "Office laptop"}
+        assert database.get_nicknames() == {expected_mac: "Office laptop"}
     finally:
         api.shutdown()
+
+
+def test_nickname_persists_across_restart_and_subsequent_scan(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "persist.db"
+    database = DatabaseManager(db_path)
+    database.save_scan(
+        "192.168.1.0/24",
+        [{
+            "ip_address": "192.168.1.50",
+            "hostname": "nas-box.local",
+            "mac_address": "aa-bb-cc-dd-ee-ff",
+            "avg_latency_ms": 14,
+            "max_latency_ms": 22,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [],
+        }],
+        scan_id="scan-1",
+        health_score=95,
+    )
+
+    api = BlipWebApi(database)
+    try:
+        rename_result = api.rename_device("aa-bb-cc-dd-ee-ff", "Office NAS")
+        assert rename_result["status"] == "saved"
+        assert rename_result["devices"][0]["mac_address"] == "AA:BB:CC:DD:EE:FF"
+        assert rename_result["devices"][0]["nickname"] == "Office NAS"
+        assert rename_result["latest_scan"]["devices"][0]["nickname"] == "Office NAS"
+    finally:
+        api.shutdown()
+
+    # Simulated app restart: new DatabaseManager + BlipWebApi instances
+    restarted_db = DatabaseManager(db_path)
+    restarted_api = BlipWebApi(restarted_db)
+    scan_complete = threading.Event()
+    completed_payloads: list[dict[str, object]] = []
+
+    def capture_emit(controller, event_name, payload):
+        if event_name == "blip:scan-complete":
+            completed_payloads.append(payload)
+            scan_complete.set()
+
+    try:
+        restarted_state = restarted_api.get_initial_state()
+        assert restarted_state["nicknames"] == {"AA:BB:CC:DD:EE:FF": "Office NAS"}
+        assert restarted_state["latest_scan"]["devices"][0]["nickname"] == "Office NAS"
+
+        monkeypatch.setattr(
+            web_api_module,
+            "get_local_network_info",
+            lambda: SimpleNamespace(ip_address="192.168.1.10", subnet="192.168.1.0/24"),
+        )
+        monkeypatch.setattr(
+            web_api_module,
+            "discover_devices",
+            lambda *_args, **_kwargs: [{
+                "ip_address": "192.168.1.50",
+                "hostname": "nas-box.local",
+                "mac_address": "aa:bb:cc:dd:ee:ff",
+                "avg_latency_ms": 16,
+                "max_latency_ms": 24,
+                "packet_loss_pct": 0,
+                "vendor": "Synology",
+                "device_role": "Local Device",
+                "open_ports": [],
+            }],
+        )
+        monkeypatch.setattr(web_api_module._ApiController, "_emit", capture_emit)
+
+        assert restarted_api.start_scan() == {"status": "started"}
+        assert scan_complete.wait(timeout=3)
+        payload = completed_payloads[0]
+        assert payload["nicknames"] == {"AA:BB:CC:DD:EE:FF": "Office NAS"}
+        assert payload["latest_scan"]["devices"][0]["mac_address"] == "AA:BB:CC:DD:EE:FF"
+        assert payload["latest_scan"]["devices"][0]["nickname"] == "Office NAS"
+        assert restarted_api.get_initial_state()["latest_scan"]["devices"][0]["nickname"] == "Office NAS"
+    finally:
+        restarted_api.shutdown()
 
 
 def test_scan_can_be_cancelled_without_native_window_or_subprocess(

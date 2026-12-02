@@ -229,7 +229,32 @@ def arp_lookup() -> dict[str, str]:
         re.IGNORECASE,
     )
     for match in pattern.finditer(output):
-        mapping[match.group("ip")] = match.group("mac").replace("-", ":").lower()
+        mapping[match.group("ip")] = match.group("mac").replace("-", ":").upper()
+    return mapping
+
+
+def _local_mac_addresses() -> dict[str, str]:
+    """Map active local interface IPv4 addresses to their hardware MACs via psutil."""
+    if psutil is None:
+        return {}
+    af_link = getattr(psutil, "AF_LINK", None)
+    if af_link is None:
+        return {}
+    mapping: dict[str, str] = {}
+    mac_pattern = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
+    for _iface, addresses in psutil.net_if_addrs().items():
+        ipv4s: list[str] = []
+        mac_found = ""
+        for addr in addresses:
+            if addr.family == socket.AF_INET and _private_ipv4_address(str(addr.address)):
+                ipv4s.append(str(addr.address))
+            elif addr.family == af_link and addr.address:
+                candidate = str(addr.address).strip().upper().replace("-", ":")
+                if mac_pattern.fullmatch(candidate) and candidate != "00:00:00:00:00:00":
+                    mac_found = candidate
+        if mac_found:
+            for ip in ipv4s:
+                mapping[ip] = mac_found
     return mapping
 
 
@@ -249,7 +274,7 @@ def discover_devices(
     """Discover responding hosts on a private subnet with metrics and identities."""
     parsed = validate_scan_network(network)
     addresses = [str(address) for address in parsed.hosts()]
-    arp = arp_lookup()
+    arp = {**_local_mac_addresses(), **arp_lookup()}
     devices: list[dict[str, object]] = []
     workers = min(max(1, max_workers), max(1, len(addresses)))
     if not addresses:

@@ -402,6 +402,7 @@ class _ApiController:
         self._live_watch_thread: threading.Thread | None = None
         self._network_info: dict[str, object] = {}
         self._last_troubleshoot: dict[str, object] = {}
+        self._latest_scan: dict[str, object] | None = None
         self._closed = False
 
     def _emit(self, event_name: str, payload: dict[str, object]) -> None:
@@ -422,8 +423,12 @@ class _ApiController:
         result = []
         for original in devices:
             device = dict(original)
-            mac = str(device.get("mac_address") or "").strip().lower().replace("-", ":")
-            device["nickname"] = nicknames.get(mac, str(device.get("nickname") or ""))
+            mac = DatabaseManager.normalize_mac(device.get("mac_address"))
+            if mac:
+                device["mac_address"] = mac
+                device["nickname"] = nicknames.get(mac, "")
+            else:
+                device["nickname"] = ""
             device["device_type"] = infer_device_type(device)
             result.append(device)
         return result
@@ -470,6 +475,7 @@ class _ApiController:
             )
         radar_axes, radar_details = _evaluate_radar(devices)
         network_info = self._current_network_info(current_scan)
+        self._latest_scan = current_scan
         return {
             "latest_scan": current_scan,
             "history": history or [],
@@ -589,8 +595,12 @@ class _ApiController:
             nicknames = self.database.get_nicknames()
             flag_new_devices(devices, known_macs)
             for device in devices:
-                mac = str(device.get("mac_address") or "").strip().lower().replace("-", ":")
-                device["nickname"] = nicknames.get(mac, "")
+                mac = DatabaseManager.normalize_mac(device.get("mac_address"))
+                if mac:
+                    device["mac_address"] = mac
+                    device["nickname"] = nicknames.get(mac, "")
+                else:
+                    device["nickname"] = ""
                 device["status"] = classify_status(
                     _number(device.get("avg_latency_ms")),
                     _number(device.get("packet_loss_pct")) or 0,
@@ -651,17 +661,38 @@ class _ApiController:
             self._emit("blip:troubleshoot-error", {"message": str(exc)})
 
     def rename_device(self, mac: str, nickname: str) -> dict[str, object]:
-        """Persist a device nickname and return the updated nickname mapping."""
-        if not isinstance(mac, str) or not mac.strip():
-            return {"status": "error", "message": "A device MAC address is required."}
+        """Persist a device nickname and return synced nicknames and latest scan state."""
+        normalized_mac = DatabaseManager.normalize_mac(mac)
+        if not normalized_mac:
+            return {
+                "status": "error",
+                "message": "This device has no valid MAC address, so it cannot be renamed.",
+            }
         if not isinstance(nickname, str):
             return {"status": "error", "message": "Nickname must be text."}
+        cleaned = nickname.strip()
         try:
-            self.database.set_device_nickname(mac, nickname.strip())
+            self.database.set_device_nickname(normalized_mac, cleaned)
+            history = self.database.scan_history(limit=20)
+            latest = history[0] if history else None
+            state = self._scan_payload(latest, history)
         except (OSError, ValueError, sqlite3.Error) as exc:
             logger.exception("Device nickname could not be saved.")
             return {"status": "error", "message": str(exc)}
-        return {"status": "saved", "nicknames": self.database.get_nicknames()}
+        latest_scan = state["latest_scan"]
+        latest_devices = (
+            latest_scan.get("devices", []) if isinstance(latest_scan, dict) else []
+        )
+        return {
+            "status": "saved",
+            "mac_address": normalized_mac,
+            "nickname": cleaned,
+            "nicknames": state["nicknames"],
+            "latest_scan": latest_scan,
+            "devices": latest_devices,
+            "action_plan": state["action_plan"],
+            "insights": state["insights"],
+        }
 
     @staticmethod
     def _private_target(target: str) -> str:

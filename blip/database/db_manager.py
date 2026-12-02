@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
+
+
+_MAC_RE = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
 
 
 class DatabaseManager:
@@ -108,6 +112,40 @@ class DatabaseManager:
             for name, definition in additions.items():
                 if name not in existing:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        profile_rows = connection.execute(
+            "SELECT mac_address, nickname, vendor, first_seen, last_seen FROM device_profiles"
+        ).fetchall()
+        for row in profile_rows:
+            raw_mac = str(row["mac_address"] or "")
+            normalized = DatabaseManager.normalize_mac(raw_mac)
+            if not normalized:
+                connection.execute(
+                    "DELETE FROM device_profiles WHERE mac_address = ?",
+                    (raw_mac,),
+                )
+            elif normalized != raw_mac:
+                connection.execute(
+                    "DELETE FROM device_profiles WHERE mac_address = ?",
+                    (raw_mac,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO device_profiles (mac_address, nickname, vendor, first_seen, last_seen)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(mac_address) DO UPDATE SET
+                        nickname = COALESCE(NULLIF(device_profiles.nickname, ''), excluded.nickname),
+                        vendor = COALESCE(NULLIF(device_profiles.vendor, ''), excluded.vendor),
+                        first_seen = COALESCE(device_profiles.first_seen, excluded.first_seen),
+                        last_seen = COALESCE(device_profiles.last_seen, excluded.last_seen)
+                    """,
+                    (
+                        normalized,
+                        row["nickname"],
+                        row["vendor"],
+                        row["first_seen"],
+                        row["last_seen"],
+                    ),
+                )
 
     def save_scan(
         self,
@@ -143,6 +181,8 @@ class DatabaseManager:
             )
             row_id = int(cursor.lastrowid)
             for device in devices:
+                raw_mac = str(device.get("mac_address") or "")
+                normalized_mac = self.normalize_mac(raw_mac) or (raw_mac.strip() or "Unknown")
                 connection.execute(
                     """
                     INSERT INTO devices
@@ -154,7 +194,7 @@ class DatabaseManager:
                         row_id,
                         str(device.get("ip_address", "")),
                         str(device.get("hostname", "Unknown")),
-                        str(device.get("mac_address", "Unknown")),
+                        normalized_mac,
                         device.get("avg_latency_ms", device.get("latency_ms")),
                         device.get("max_latency_ms"),
                         device.get("packet_loss_pct", device.get("packet_loss", 0)),
@@ -177,6 +217,15 @@ class DatabaseManager:
         """Return recent sessions and their devices for the GUI and reports."""
         self.initialize()
         with self._session() as connection:
+            nickname_rows = connection.execute(
+                "SELECT mac_address, nickname FROM device_profiles "
+                "WHERE nickname IS NOT NULL AND nickname != ''"
+            ).fetchall()
+            nicknames = {
+                norm: str(row["nickname"])
+                for row in nickname_rows
+                if (norm := self.normalize_mac(row["mac_address"]))
+            }
             scans = connection.execute(
                 "SELECT * FROM scans ORDER BY COALESCE(timestamp, started_at) DESC LIMIT ?",
                 (max(1, limit),),
@@ -193,6 +242,12 @@ class DatabaseManager:
                         row["open_ports"] = json.loads(row.get("open_ports") or "[]")
                     except json.JSONDecodeError:
                         row["open_ports"] = []
+                    norm_mac = self.normalize_mac(row.get("mac_address"))
+                    if norm_mac:
+                        row["mac_address"] = norm_mac
+                        row["nickname"] = nicknames.get(norm_mac, "")
+                    else:
+                        row["nickname"] = ""
                 item = dict(scan)
                 item["devices"] = rows
                 result.append(item)
@@ -205,10 +260,14 @@ class DatabaseManager:
             rows = connection.execute(
                 "SELECT mac_address FROM device_profiles"
             ).fetchall()
-            return {str(row["mac_address"]) for row in rows}
+            return {
+                norm
+                for row in rows
+                if (norm := self.normalize_mac(row["mac_address"]))
+            }
 
     def get_nicknames(self) -> dict[str, str]:
-        """Return saved non-empty nicknames keyed by normalized MAC address."""
+        """Return saved non-empty nicknames keyed by normalized uppercase MAC address."""
         self.initialize()
         with self._session() as connection:
             rows = connection.execute(
@@ -216,14 +275,17 @@ class DatabaseManager:
                 "WHERE nickname IS NOT NULL AND nickname != ''"
             ).fetchall()
             return {
-                str(row["mac_address"]): str(row["nickname"])
+                norm: str(row["nickname"])
                 for row in rows
+                if (norm := self.normalize_mac(row["mac_address"]))
             }
 
     def set_device_nickname(self, mac_address: str, nickname: str) -> None:
         """Create or update a device profile nickname."""
         self.initialize()
-        mac = self._normalize_mac(mac_address)
+        mac = self.normalize_mac(mac_address)
+        if not mac:
+            raise ValueError("A valid MAC address is required to save a device name.")
         timestamp = datetime.now(timezone.utc).isoformat()
         with self._session() as connection:
             connection.execute(
@@ -234,7 +296,7 @@ class DatabaseManager:
                     nickname = excluded.nickname,
                     last_seen = excluded.last_seen
                 """,
-                (mac, nickname, timestamp, timestamp),
+                (mac, nickname.strip(), timestamp, timestamp),
             )
 
     def upsert_device_profiles(
@@ -244,11 +306,8 @@ class DatabaseManager:
         self.initialize()
         with self._session() as connection:
             for device in devices:
-                raw_mac = device.get("mac_address")
-                if raw_mac is None:
-                    continue
-                mac = self._normalize_mac(str(raw_mac))
-                if not mac or mac == "unknown":
+                mac = self.normalize_mac(device.get("mac_address"))
+                if not mac:
                     continue
                 raw_vendor = device.get("vendor")
                 vendor = str(raw_vendor) if raw_vendor else None
@@ -296,5 +355,19 @@ class DatabaseManager:
             return dict(row) if row is not None else None
 
     @staticmethod
-    def _normalize_mac(mac_address: str) -> str:
-        return mac_address.strip().lower().replace("-", ":")
+    def normalize_mac(mac_address: object) -> str:
+        """Normalize a MAC address to uppercase colon format (AA:BB:CC:DD:EE:FF)."""
+        if mac_address is None:
+            return ""
+        candidate = str(mac_address).strip().upper().replace("-", ":")
+        if _MAC_RE.fullmatch(candidate) is None:
+            return ""
+        return candidate
+
+    @classmethod
+    def is_valid_mac(cls, mac_address: object) -> bool:
+        return bool(cls.normalize_mac(mac_address))
+
+    @classmethod
+    def _normalize_mac(cls, mac_address: str) -> str:
+        return cls.normalize_mac(mac_address)

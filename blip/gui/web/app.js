@@ -917,8 +917,9 @@
   }
 
   function openNicknameEditor(device) {
-    if (!device.mac_address || String(device.mac_address).toLowerCase() === "unknown") {
-      showActionStatus("This device has no known MAC address, so it cannot be renamed.", "warn");
+    const rawMac = String(device.mac_address || "").trim();
+    if (!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(rawMac)) {
+      showActionStatus("This device has no valid MAC address, so it cannot be renamed.", "warn");
       return;
     }
     lastFocusedNicknameTrigger = document.activeElement;
@@ -944,11 +945,40 @@
       const result = await getBridge().rename_device(savedMac, nickname);
       if (!result || result.status !== "saved") throw new Error(result && result.message || "The device name could not be saved.");
       nicknames = result.nicknames || nicknames;
-      pendingNicknameDevice.nickname = nickname;
+      const canonicalMac = String(result.mac_address || savedMac).trim().toUpperCase().replace(/-/g, ":");
+      const updatedNickname = typeof result.nickname === "string" ? result.nickname : nickname;
+      pendingNicknameDevice.mac_address = canonicalMac;
+      pendingNicknameDevice.nickname = updatedNickname;
+      if (result.latest_scan && typeof result.latest_scan === "object") {
+        latestScan = result.latest_scan;
+        devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : devices;
+      } else if (Array.isArray(result.devices)) {
+        devices = result.devices.slice();
+        if (latestScan) latestScan.devices = devices;
+      } else {
+        devices.forEach((item) => {
+          if (String(item.mac_address || "").trim().toUpperCase().replace(/-/g, ":") === canonicalMac) {
+            item.mac_address = canonicalMac;
+            item.nickname = updatedNickname;
+          }
+        });
+      }
+      if (result.action_plan && typeof result.action_plan === "object") {
+        actionPlan = result.action_plan;
+      }
+      if (Array.isArray(result.insights)) {
+        insights = result.insights;
+      }
       document.getElementById("nickname-modal").close();
       renderDevices();
+      populateDeviceSelect("live-watch-target", "Select a scanned device", true);
+      populateDeviceSelect("security-device", "Choose a device");
+      renderSecurity();
+      renderInsights();
+      renderActions();
+      renderReports();
       const restoredRow = Array.from(document.querySelectorAll("#device-rows tr[data-mac]"))
-        .find((row) => row.dataset.mac === savedMac);
+        .find((row) => String(row.dataset.mac || "").toUpperCase() === canonicalMac);
       if (restoredRow) restoredRow.focus();
     } catch (error) {
       message.textContent = error.message || "The device name could not be saved.";
@@ -970,9 +1000,15 @@
     select.replaceChildren(new Option(placeholder, ""));
     orderedDevices.forEach((device) => {
       if (device.ip_address) {
-        const name = device.nickname
-          || (device === mainRouter && device.device_role)
-          || device.hostname
+        const nicknameText = device.nickname ? String(device.nickname).trim() : "";
+        const hostnameText = device.hostname && device.hostname !== "Unknown" ? String(device.hostname).trim() : "";
+        const vendorText = device.vendor && device.vendor !== "Unknown Vendor" ? String(device.vendor).trim() : "";
+        const roleText = device.device_role ? String(device.device_role).trim() : "";
+        const name = nicknameText
+          || hostnameText
+          || vendorText
+          || (device === mainRouter ? roleText : "")
+          || roleText
           || device.ip_address;
         select.add(new Option(`${name} · ${device.ip_address}`, device.ip_address));
       }

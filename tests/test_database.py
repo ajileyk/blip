@@ -1,5 +1,7 @@
 import sqlite3
 
+import pytest
+
 from blip.database.db_manager import DatabaseManager
 
 
@@ -112,10 +114,13 @@ def test_device_profiles_and_previous_scan_summary(tmp_path) -> None:
     )
     database.save_scan("192.168.1.0/24", [], scan_id="second")
 
-    assert database.get_known_macs() == {"aa:bb:cc:dd:ee:ff"}
+    assert database.get_known_macs() == {"AA:BB:CC:DD:EE:FF"}
     assert database.get_nicknames() == {
-        "aa:bb:cc:dd:ee:ff": "Living Room TV"
+        "AA:BB:CC:DD:EE:FF": "Living Room TV"
     }
+    history = database.scan_history(limit=2)
+    assert history[1]["devices"][0]["mac_address"] == "AA:BB:CC:DD:EE:FF"
+    assert history[1]["devices"][0]["nickname"] == "Living Room TV"
     previous = database.get_previous_scan_summary(exclude_scan_id="second")
     assert previous is not None
     assert previous["scan_id"] == "first"
@@ -128,3 +133,30 @@ def test_device_profiles_and_previous_scan_summary(tmp_path) -> None:
         ).fetchone()
     assert profile["vendor"] == "Example Vendor"
     assert profile["first_seen"] != profile["last_seen"]
+
+
+def test_nickname_mac_normalization_migration_and_validation(tmp_path) -> None:
+    path = tmp_path / "legacy_profiles.db"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE device_profiles (
+                mac_address TEXT PRIMARY KEY,
+                nickname TEXT,
+                vendor TEXT,
+                first_seen TEXT,
+                last_seen TEXT
+            );
+            INSERT INTO device_profiles (mac_address, nickname, vendor)
+            VALUES ('aa-bb-cc-dd-ee-11', 'Router', 'ASUS'),
+                   ('unknown', 'Bad Row', 'None');
+            """
+        )
+
+    database = DatabaseManager(path)
+    database.initialize()
+
+    assert database.get_nicknames() == {"AA:BB:CC:DD:EE:11": "Router"}
+    assert database.get_known_macs() == {"AA:BB:CC:DD:EE:11"}
+    with pytest.raises(ValueError, match="MAC"):
+        database.set_device_nickname("Unknown", "Invalid")

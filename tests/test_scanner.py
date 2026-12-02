@@ -203,6 +203,9 @@ def test_discovery_emits_progress_and_enriches_devices(monkeypatch) -> None:
         "192.168.1.2": "00:03:93:00:00:01"
     })
     monkeypatch.setattr(
+        scanner, "_local_mac_addresses", lambda: {"192.168.1.1": "11:22:33:44:55:66"}
+    )
+    monkeypatch.setattr(
         scanner, "get_local_network_info", lambda: SimpleNamespace(ip_address="192.168.1.1")
     )
     monkeypatch.setattr(troubleshooter, "get_default_gateway", lambda: "192.168.1.2")
@@ -226,6 +229,7 @@ def test_discovery_emits_progress_and_enriches_devices(monkeypatch) -> None:
         "192.168.1.2",
     ]
     assert devices[0]["device_role"] == "This PC"
+    assert devices[0]["mac_address"] == "11:22:33:44:55:66"
     assert devices[1]["device_role"] == "Main Router"
     assert devices[1]["vendor"] == "Apple"
     assert sorted(progress) == [(1, 2, 1), (2, 2, 2)]
