@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import sys
 import threading
@@ -481,7 +482,10 @@ def test_save_dialog_supports_pywebview_enum_variants(
     class FakeWindow:
         def create_file_dialog(self, selected_type, **kwargs):
             assert selected_type == dialog_value
-            assert kwargs["save_filename"] == "blip_report.pdf"
+            save_name = kwargs["save_filename"]
+            assert save_name.startswith("blip_report_") and save_name.endswith(".pdf")
+            stamp = save_name.removeprefix("blip_report_").removesuffix(".pdf")
+            datetime.strptime(stamp, "%Y-%m-%d_%H-%M-%S")
             return ["report"]
 
     monkeypatch.setattr(web_window, "_window", FakeWindow())

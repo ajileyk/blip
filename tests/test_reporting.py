@@ -1,5 +1,8 @@
+from datetime import datetime
+
 from blip.core.analyzer import generate_action_plan
 from blip.reporting.report_generator import (
+    default_report_filename,
     format_support_summary,
     generate_html_report,
     generate_pdf_report,
@@ -25,8 +28,36 @@ def _sample_devices(nickname: str = "Living Room TV") -> list[dict[str, object]]
     ]
 
 
+def _sample_troubleshoot() -> dict[str, object]:
+    return {
+        "verdict_title": "Your connection looks healthy",
+        "explanation": "The local adapter, gateway, internet probe, and DNS check all responded.",
+        "recommended_actions": ["No action is needed."],
+        "hops": {
+            "adapter": {"connected": True, "interface": "Wi-Fi", "ip_address": "192.168.1.10"},
+            "gateway": {"ip_address": "192.168.1.1", "reachable": True, "avg_latency_ms": 4.2},
+            "internet": {"ip_address": "1.1.1.1", "reachable": True, "avg_latency_ms": 18.5},
+            "dns": {"hostname": "google.com", "resolved": True, "ip_address": "142.250.1.1"},
+        },
+    }
+
+
 def test_html_report_contains_latency_actions_and_glossary(tmp_path) -> None:
-    devices = _sample_devices()
+    devices = _sample_devices() + [
+        {
+            "hostname": "offline-printer.local",
+            "vendor": "Printer Co",
+            "device_role": "Printer",
+            "ip_address": "192.168.1.44",
+            "mac_address": "aa:bb:cc:dd:ee:01",
+            "avg_latency_ms": None,
+            "max_latency_ms": None,
+            "packet_loss_pct": 100,
+            "status": "Unreachable",
+            "open_ports": [],
+            "is_new": False,
+        }
+    ]
     output = tmp_path / "network-report.html"
     generate_html_report(
         devices,
@@ -34,26 +65,56 @@ def test_html_report_contains_latency_actions_and_glossary(tmp_path) -> None:
         network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
         scan_metadata={"duration_sec": 1.5},
         action_plan=generate_action_plan(devices),
-        troubleshoot_result={},
+        troubleshoot_result=_sample_troubleshoot(),
     )
 
     html = output.read_text(encoding="utf-8")
 
+    assert "BLIP Network Report" in html
     assert "Max Latency" in html
     assert "priority actions" in html.lower()
+    assert "Speed" in html
+    assert "Stability" in html
+    assert "Packet loss" in html
+    assert "Device health" in html
+    assert "Security" in html
+    assert "Connection Check" in html
     assert "glossary" in html.lower()
     assert "Telnet" in html
+    assert "What this means" in html
+    assert "How to fix it" in html
+    assert "border-l-4" not in html
+    assert "http://" not in html and "https://" not in html
 
 
 def test_pdf_report_is_valid_with_non_latin_nickname(tmp_path) -> None:
     devices = _sample_devices("テレビ📺")
+    for idx in range(2, 22):
+        devices.append(
+            {
+                "nickname": f"Device — {idx}’s Node…",
+                "hostname": f"host-{idx}.local",
+                "vendor": "LAN Vendor",
+                "device_role": "Workstation" if idx % 2 else "Smart device",
+                "ip_address": f"192.168.1.{100 + idx}",
+                "mac_address": f"00:11:22:33:44:{idx:02x}",
+                "avg_latency_ms": None if idx == 21 else 15 + idx * 2,
+                "max_latency_ms": None if idx == 21 else 25 + idx * 4,
+                "packet_loss_pct": 100 if idx == 21 else (2 if idx % 7 == 0 else 0),
+                "status": "Unreachable" if idx == 21 else ("Slow" if idx % 7 == 0 else "Healthy"),
+                "open_ports": [22, 445] if idx == 3 else ([80] if idx == 4 else []),
+                "is_new": idx in {2, 5},
+            }
+        )
+
     output = tmp_path / "network-report.pdf"
     generate_pdf_report(
         devices,
         output,
         network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
+        scan_metadata={"duration_sec": 3.2},
         action_plan=generate_action_plan(devices),
-        troubleshoot_result={},
+        troubleshoot_result=_sample_troubleshoot(),
     )
 
     pdf = output.read_bytes()
@@ -81,3 +142,9 @@ def test_format_support_summary_includes_report_sections() -> None:
     assert "PRIORITY ACTIONS" in summary
     assert "Max 39 ms" in summary
     assert "GLOSSARY" in summary
+
+
+def test_default_report_filename_includes_date_and_time() -> None:
+    moment = datetime(2026, 12, 3, 1, 57, 24)
+    assert default_report_filename("pdf", moment) == "blip_report_2026-12-03_01-57-24.pdf"
+    assert default_report_filename("HTML", moment) == "blip_report_2026-12-03_01-57-24.html"

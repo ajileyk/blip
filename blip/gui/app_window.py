@@ -33,6 +33,7 @@ from blip.core.scanner import (
 from blip.core.troubleshooter import get_default_gateway, run_quick_troubleshoot
 from blip.database.db_manager import DatabaseManager
 from blip.reporting.report_generator import (
+    default_report_filename,
     format_support_summary,
     generate_html_report,
     generate_pdf_report,
@@ -2481,6 +2482,7 @@ class BlipApp(tk.Tk):
         )
         destination = filedialog.asksaveasfilename(
             defaultextension=f".{report_format}",
+            initialfile=default_report_filename(report_format),
             filetypes=filetypes,
         )
         if not destination:

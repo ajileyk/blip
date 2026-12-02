@@ -200,15 +200,6 @@
               <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
               <span>Download report</span>
             </button>
-            <button
-              class="help-trigger"
-              id="help-open-button"
-              type="button"
-              aria-label="Help: Network Health Summary"
-              aria-haspopup="dialog"
-              aria-controls="help-modal"
-              data-tooltip="Explain Network Health Summary"
-            >?</button>
           </div>
         </header>
 
@@ -1005,7 +996,7 @@
         const themeToggle = document.getElementById("theme-toggle");
         const themeLabel = document.getElementById("theme-label");
         const helpModal = document.getElementById("help-modal");
-        const helpOpenButtons = document.querySelectorAll("#help-open-button, [data-help-open]");
+        const helpOpenButtons = document.querySelectorAll("[data-help-open]");
 
         function setTheme(theme, persist) {
           const isDark = theme === "dark";

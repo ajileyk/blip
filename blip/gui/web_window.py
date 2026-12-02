@@ -6,6 +6,7 @@ from typing import Any
 
 from blip.database.db_manager import DatabaseManager
 from blip.gui.web_api import BlipWebApi
+from blip.reporting.report_generator import default_report_filename
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def save_file_dialog(extension: str) -> dict[str, object]:
             raise RuntimeError("This pywebview version does not support save dialogs.")
         choices = _window.create_file_dialog(
             dialog_type,
-            save_filename=f"blip_report.{extension}",
+            save_filename=default_report_filename(extension),
             file_types=[f"{extension.upper()} files (*.{extension})"],
         )
         if not choices:

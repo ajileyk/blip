@@ -246,6 +246,9 @@
       refreshDeviceTruncationTooltips();
     });
     document.addEventListener("click", (event) => {
+      if (event.target.closest && event.target.closest("[data-help-open]")) {
+        hideTooltip();
+      }
       if (event.target.closest && event.target.closest("[data-page-target]")) {
         hideTooltip();
         if (event.target.closest('[data-page-target="devices"]')) {
