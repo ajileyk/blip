@@ -51,6 +51,11 @@ TECHNICAL_HELP = {
         "tooltip": "A door on a device that is accepting connections. Some doors should stay closed.",
         "good": "Good: only services you recognize",
     },
+    "mac_address": {
+        "label": "MAC Address",
+        "tooltip": "A unique label that helps identify a device on your network.",
+        "good": "Good: a recognized device label",
+    },
 }
 
 HELP_MODAL_TITLE = "What do these numbers mean?"
@@ -86,6 +91,10 @@ HELP_ITEMS = (
         "A door on a device that is accepting connections. Some doors should stay closed.",
         "Good: only services you recognize",
     ),
+)
+MAC_ADDRESS_GLOSSARY = (
+    "MAC Address",
+    "A unique label that helps identify a device on your network.",
 )
 
 STATUS_LABELS = {
