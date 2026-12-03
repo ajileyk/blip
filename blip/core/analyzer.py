@@ -420,6 +420,7 @@ def calculate_network_health(
         + reachability_points * 0.25
     )
     factors = radar_axes if radar_axes is not None else _factor_scores_for_cap(devices)
+    # Cap ratings at Fair when any factor drops below 50% so critical faults aren't masked by averages.
     label, tone, capped = apply_critical_factor_cap(score, factors)
     return {
         "score": int(score),
@@ -455,6 +456,7 @@ def flag_new_devices(
     """Mark unseen MAC addresses, treating an empty profile set as first baseline."""
     normalized_known = {_normalize_mac(mac) for mac in known_macs}
     normalized_known.discard("")
+    # Skip flagging when no baseline exists yet so the user's first scan doesn't mark every home device unfamiliar.
     for device in devices:
         mac_address = _normalize_mac(device.get("mac_address"))
         device["is_new"] = bool(
@@ -573,6 +575,7 @@ _PLACEHOLDER_DEVICE_NAMES = frozenset({
 
 def resolve_device_name(device: dict[str, object]) -> str:
     """Return the best human-readable name for a device, never 'Unknown'."""
+    # Walk identity fields down to "Unnamed device" so raw placeholder strings never surface in the UI.
     for field in ("nickname", "device_name", "hostname", "vendor", "ip_address"):
         candidate = str(device.get(field) or "").strip()
         if candidate.lower() not in _PLACEHOLDER_DEVICE_NAMES:

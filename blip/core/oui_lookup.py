@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+# Offline 3-byte IEEE OUI prefixes keep hardware vendor lookup independent of internet access.
 _OUI_VENDORS = {
     "00:03:93": "Apple",
     "00:0A:95": "Apple",

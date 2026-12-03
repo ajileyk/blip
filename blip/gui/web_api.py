@@ -256,6 +256,7 @@ def _evaluate_radar(
     )
     worst_spread = max(jitter_spreads) if jitter_spreads else None
     worst_max = max(reachable_maximums) if reachable_maximums else None
+    # Use the larger of per-device jitter or peak LAN spike above average so unstable hosts never read 0 ms.
     network_spread = (
         max(0.0, worst_max - avg_latency)
         if worst_max is not None and avg_latency is not None
@@ -996,6 +997,7 @@ class _ApiController:
 
     @staticmethod
     def _private_target(target: str) -> str:
+        # Enforce the private IPv4 safety boundary on Live Watch, ping, and port scans at the bridge.
         if not isinstance(target, str):
             raise ValueError("Choose a valid private IPv4 address.")
         target = target.strip()
@@ -1422,6 +1424,7 @@ class _ApiController:
 
 
 _CONTROLLER_LOCK = threading.Lock()
+# Keep locks, SQLite handles, and threads out of BlipWebApi so pywebview never serializes internal state.
 _CONTROLLERS: dict[int, _ApiController] = {}
 
 

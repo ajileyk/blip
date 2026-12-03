@@ -111,11 +111,13 @@ class DatabaseManager:
                 "is_new": "INTEGER DEFAULT 0",
             },
         }
+        # Inspect existing columns via PRAGMA table_info so schema upgrades keep historical DB rows intact.
         for table, additions in columns.items():
             existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
             for name, definition in additions.items():
                 if name not in existing:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        # Older DBs stored hyphenated/lowercase MACs or "unknown"; normalize keys and merge duplicates.
         profile_rows = connection.execute(
             "SELECT mac_address, nickname, vendor, first_seen, last_seen FROM device_profiles"
         ).fetchall()
@@ -350,6 +352,7 @@ class DatabaseManager:
                     INSERT INTO device_profiles
                     (mac_address, vendor, first_seen, last_seen)
                     VALUES (?, ?, ?, ?)
+                    -- Preserve saved user nicknames and known vendors across rescans.
                     ON CONFLICT(mac_address) DO UPDATE SET
                     vendor = CASE
                         WHEN excluded.vendor IS NOT NULL
@@ -458,6 +461,7 @@ class DatabaseManager:
     def clear_all_data(self) -> None:
         """Delete all saved scans, devices, nicknames, and expected findings."""
         self.initialize()
+        # Delete child rows before parent scans inside one transaction so resets leave no orphans.
         with self._session() as connection:
             connection.execute("DELETE FROM devices")
             connection.execute("DELETE FROM scans")

@@ -20,6 +20,7 @@ _IPV4_PATTERN = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 
 def get_default_gateway() -> str | None:
     """Read the Windows default route without opening a console window."""
+    # Parse native Windows routing and ipconfig output to avoid C/Npcap dependencies like netifaces.
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         result = subprocess.run(
@@ -142,6 +143,7 @@ def run_quick_troubleshoot() -> dict[str, object]:
         }
     )
 
+    # Fixed single-probe exception outside the LAN: 1.1.1.1/8.8.8.8 isolates ISP loss from gateway or DNS faults.
     probe_attempts: list[dict[str, object]] = []
     external_metrics = ping_metrics("1.1.1.1", count=4)
     probe_attempts.append({"ip_address": "1.1.1.1", **external_metrics})

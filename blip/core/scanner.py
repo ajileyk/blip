@@ -69,6 +69,7 @@ def _private_ipv4_address(address: str) -> ipaddress.IPv4Address | None:
 
 def validate_scan_network(network: str) -> ipaddress.IPv4Network:
     """Validate that a requested scan is an IPv4 private/local subnet."""
+    # Enforce a strict private-IPv4 boundary so discovery never targets public networks.
     try:
         parsed = ipaddress.ip_network(network, strict=False)
     except ValueError as exc:
@@ -107,6 +108,7 @@ def get_local_network_info() -> NetworkInfo:
     if psutil is not None:
         interface_stats = psutil.net_if_stats()
         candidates: list[tuple[bool, bool, str, str, str]] = []
+        # Prefer real Wi-Fi/Ethernet NICs over VPN or VM tunnels, even when a VPN owns the default route.
         virtual_keywords = (
             "radmin",
             "vpn",
@@ -170,6 +172,7 @@ def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
             text=True,
             check=False,
             timeout=timeout + 1,
+            # Suppress console flashes per host when falling back to ping.exe in GUI mode.
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -193,6 +196,7 @@ def ping_host(ip_address: str, timeout: float = 1.0) -> Optional[float]:
         return None
     if icmp_ping is not None:
         try:
+            # Prefer unprivileged ICMP (no Admin required); fall back to ping.exe if Windows blocks sockets.
             result = icmp_ping(ip_address, count=1, timeout=timeout, privileged=False)
             return float(result.avg_rtt) if result.is_alive else None
         except (OSError, PermissionError, RuntimeError):
@@ -280,6 +284,7 @@ def discover_devices(
     """Discover responding hosts on a private subnet with metrics and identities."""
     parsed = validate_scan_network(network)
     addresses = [str(address) for address in parsed.hosts()]
+    # arp -a omits This PC's own MAC address, so seed from psutil interface links first.
     arp = {**_local_mac_addresses(), **arp_lookup()}
     devices: list[dict[str, object]] = []
     workers = min(max(1, max_workers), max(1, len(addresses)))
@@ -355,6 +360,7 @@ def discover_devices(
         else:
             executor.shutdown(wait=True)
     if not cancelled and any(device.get("mac_address") == "Unknown" for device in devices):
+        # Pinging wakes Windows' ARP cache mid-sweep; re-read once to resolve newly discovered MACs.
         refreshed_arp = {**_local_mac_addresses(), **arp_lookup()}
         for device in devices:
             if device.get("mac_address") == "Unknown":
@@ -372,6 +378,7 @@ def scan_ports(
     max_workers: int = 16,
 ) -> list[int]:
     """Return common TCP ports accepting connections on a private host."""
+    # Reject loopback, APIPA, multicast, and public targets before opening TCP sockets.
     try:
         address = ipaddress.ip_address(ip_address)
     except ValueError as exc:

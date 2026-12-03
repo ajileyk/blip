@@ -17,8 +17,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     arguments = parser.parse_args(argv)
 
+    # Keep SQLite history beside main.py so each portable checkout stays self-contained.
     database = DatabaseManager(Path(__file__).resolve().parent / "blip_history.db")
     database.initialize()
+    # Keep --tk intact so machines without Edge WebView2 still have a desktop fallback.
     if arguments.tk:
         from blip.gui.app_window import BlipApp
 

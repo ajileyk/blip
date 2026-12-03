@@ -554,6 +554,7 @@ def _report_context(
         encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
         logo_data_uri = f"data:image/png;base64,{encoded}"
 
+    # Reuse passed troubleshoot state (even {}) during exports so report previews avoid blocking network probes.
     troubleshoot = (
         troubleshoot_result
         if troubleshoot_result is not None
@@ -655,6 +656,7 @@ class _BlipReportPDF(FPDF):
 
 
 def _configure_pdf_fonts(pdf: _BlipReportPDF) -> tuple[str, bool]:
+    # Prefer Windows Segoe UI for Unicode readability; fall back to built-in Helvetica when unavailable.
     fonts_dir = Path("C:/Windows/Fonts")
     regular = fonts_dir / "segoeui.ttf"
     bold = fonts_dir / "segoeuib.ttf"
@@ -674,6 +676,7 @@ def _configure_pdf_fonts(pdf: _BlipReportPDF) -> tuple[str, bool]:
 
 def _pdf_text(value: object, unicode_font: bool = False) -> str:
     """Sanitize strings so fpdf2 renders safely with either Segoe UI or Helvetica."""
+    # Map curly typography to ASCII and strip glyphs outside Helvetica's Latin-1 range when falling back.
     text = str(value).translate(str.maketrans({
         "\u2013": "-", "\u2014": "-", "\u2018": "'", "\u2019": "'",
         "\u201c": '"', "\u201d": '"', "\u2022": "*", "\u2026": "...",
@@ -828,6 +831,7 @@ def _pdf_draw_devices_table(
         meta_h = _pdf_measure_lines(pdf, widths[0] - 3.0, 3.4, meta_text)
         row_h = max(10.5, name_h + meta_h + 3.2)
 
+        # Measure wrapped row height up front and redraw table headers cleanly after page breaks.
         if pdf.get_y() + row_h > pdf.h - pdf.b_margin:
             pdf.add_page()
             draw_header()
@@ -1292,6 +1296,7 @@ def format_support_summary(
         lines.append("- None identified.")
     lines.extend(["", "DEVICES"])
     for device in devices:
+        # Resolve device names with the same non-"Unknown" chain used in HTML and PDF reports.
         name = resolve_device_name(device)
         average = device.get("avg_latency_ms", device.get("avg_latency", device.get("latency_ms", "—")))
         maximum = device.get("max_latency_ms", device.get("max_latency", "—"))
