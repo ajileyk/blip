@@ -16,10 +16,11 @@ _closing = False
 
 def emit_js(script: str) -> bool:
     """Deliver JavaScript only while the native window is active."""
-    if _closing or _window is None:
+    window = _window
+    if _closing or window is None:
         return False
     try:
-        _window.evaluate_js(script)
+        window.evaluate_js(script)
     except Exception:
         logger.exception("Could not deliver an update to the BLIP web interface.")
         return False
@@ -28,7 +29,8 @@ def emit_js(script: str) -> bool:
 
 def save_file_dialog(extension: str) -> dict[str, object]:
     """Open the native save dialog without exposing its window to the API."""
-    if _closing or _window is None:
+    window = _window
+    if _closing or window is None:
         return {
             "status": "error",
             "path": None,
@@ -43,7 +45,7 @@ def save_file_dialog(extension: str) -> dict[str, object]:
             dialog_type = getattr(dialog_types, "SAVE_DIALOG", None)
         if dialog_type is None:
             raise RuntimeError("This pywebview version does not support save dialogs.")
-        choices = _window.create_file_dialog(
+        choices = window.create_file_dialog(
             dialog_type,
             save_filename=default_report_filename(extension),
             file_types=[f"{extension.upper()} files (*.{extension})"],

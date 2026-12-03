@@ -3973,7 +3973,13 @@
         selectedSecurityFindingKey = "";
         latestScanComparison = null;
         setLiveWatchState(false);
-        setResultPanel("Click Run connection check to test your Wi-Fi, router, and internet.", []);
+        document.querySelectorAll(".troubleshoot-step").forEach((step) => {
+          step.classList.remove("is-complete", "is-failed", "is-limited");
+          setPill(step.querySelector(".status-pill"), "Not checked", "neutral");
+          const latNode = step.querySelector("[data-hop-latency]");
+          if (latNode) latNode.textContent = "— ms";
+        });
+        setResultPanel("Click Check connection for a 3-step diagnosis and plain-English fix.", [], "Ready to test");
         closeDeviceInspector(false);
         updateState((result && result.state) || {});
         renderPingOnceTable();

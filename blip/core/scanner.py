@@ -42,7 +42,13 @@ class NetworkInfo:
 
 
 def _is_private_network(network: ipaddress.IPv4Network) -> bool:
-    return network.is_private and not network.is_loopback and not network.is_link_local
+    return (
+        network.is_private
+        and not network.is_loopback
+        and not network.is_link_local
+        and not network.is_unspecified
+        and not network.is_multicast
+    )
 
 
 def _private_ipv4_address(address: str) -> ipaddress.IPv4Address | None:
@@ -348,6 +354,14 @@ def discover_devices(
             executor.shutdown(wait=False, cancel_futures=True)
         else:
             executor.shutdown(wait=True)
+    if not cancelled and any(device.get("mac_address") == "Unknown" for device in devices):
+        refreshed_arp = {**_local_mac_addresses(), **arp_lookup()}
+        for device in devices:
+            if device.get("mac_address") == "Unknown":
+                mac_address = refreshed_arp.get(str(device.get("ip_address") or ""), "Unknown")
+                if mac_address != "Unknown":
+                    device["mac_address"] = mac_address
+                    device["vendor"] = lookup_vendor(mac_address)
     return sorted(devices, key=lambda device: str(device["ip_address"]))
 
 

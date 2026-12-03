@@ -146,6 +146,23 @@ def test_format_support_summary_includes_report_sections() -> None:
     assert "GLOSSARY" in summary
 
 
+def test_format_support_summary_avoids_unknown_device_name() -> None:
+    devices = [
+        {
+            "hostname": "Unknown",
+            "vendor": "Unknown Vendor",
+            "ip_address": "",
+            "avg_latency_ms": 20,
+            "max_latency_ms": 25,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [],
+        }
+    ]
+    summary = format_support_summary({"devices": devices}, generate_action_plan(devices), {})
+    assert "- Unnamed device |" in summary
+
+
 def test_default_report_filename_includes_date_and_time() -> None:
     moment = datetime(2026, 12, 3, 1, 57, 24)
     assert default_report_filename("pdf", moment) == "blip_report_2026-12-03_01-57-24.pdf"

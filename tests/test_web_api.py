@@ -754,7 +754,6 @@ def test_trend_points_track_latency_across_scans_and_clear_results(tmp_path) -> 
             }
         ],
         scan_id="scan-a",
-        started_at="2026-01-01T10:00:00+00:00",
         health_score=96,
         avg_latency=14.0,
     )
@@ -773,7 +772,6 @@ def test_trend_points_track_latency_across_scans_and_clear_results(tmp_path) -> 
             }
         ],
         scan_id="scan-b",
-        started_at="2026-01-01T10:05:00+00:00",
         health_score=90,
         avg_latency=48.0,
     )

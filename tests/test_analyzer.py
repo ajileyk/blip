@@ -15,6 +15,11 @@ def test_calculate_statistics() -> None:
         "average_latency_ms": 15,
         "average_packet_loss": 5,
     }
+    hydrated = [{"avg_latency": 14, "packet_loss": 0}, {"avg_latency_ms": 26, "packet_loss_pct": 4}]
+    assert calculate_statistics(hydrated) == {
+        "average_latency_ms": 20,
+        "average_packet_loss": 2,
+    }
 
 
 def test_security_recommendations_flag_unknown_and_loss() -> None:

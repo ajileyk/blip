@@ -24,9 +24,10 @@ def calculate_statistics(results: Iterable[dict[str, object]]) -> dict[str, floa
     """Calculate average latency and packet loss for ping results."""
     rows = list(results)
     latencies = [
-        float(row["latency_ms"])
+        value
         for row in rows
-        if row.get("latency_ms") is not None
+        if (value := _device_metric(row, "latency_ms", "avg_latency_ms", "avg_latency"))
+        is not None
     ]
     losses = [float(row.get("packet_loss", row.get("packet_loss_pct", 0))) for row in rows]
     return {

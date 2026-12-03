@@ -258,3 +258,48 @@ def test_discovery_does_not_schedule_when_cancelled(monkeypatch) -> None:
         progress_cb=lambda *args: progress.append(args),
     ) == []
     assert progress == []
+
+
+def test_discovery_refreshes_arp_for_unknown_mac_and_rejects_multicast(monkeypatch) -> None:
+    from blip.core import troubleshooter
+
+    with pytest.raises(ValueError, match="private IPv4"):
+        validate_scan_network("224.0.0.0/24")
+
+    arp_calls = 0
+
+    def staged_arp() -> dict[str, str]:
+        nonlocal arp_calls
+        arp_calls += 1
+        return {} if arp_calls == 1 else {"192.168.1.2": "00:03:93:00:00:01"}
+
+    monkeypatch.setattr(scanner, "arp_lookup", staged_arp)
+    monkeypatch.setattr(scanner, "_local_mac_addresses", lambda: {})
+    monkeypatch.setattr(
+        scanner, "get_local_network_info", lambda: SimpleNamespace(ip_address="192.168.1.1")
+    )
+    monkeypatch.setattr(troubleshooter, "get_default_gateway", lambda: None)
+    monkeypatch.setattr(scanner, "_hostname", lambda _address: "Unknown")
+    monkeypatch.setattr(
+        scanner,
+        "ping_metrics",
+        lambda address, count, timeout: {
+            "avg_latency_ms": 5.0,
+            "max_latency_ms": 5.0,
+            "packet_loss_pct": 0.0,
+            "status": "Healthy",
+        }
+        if address == "192.168.1.2"
+        else {
+            "avg_latency_ms": None,
+            "max_latency_ms": None,
+            "packet_loss_pct": 100.0,
+            "status": "Unreachable",
+        },
+    )
+
+    devices = discover_devices("192.168.1.0/30")
+
+    assert len(devices) == 1
+    assert devices[0]["mac_address"] == "00:03:93:00:00:01"
+    assert devices[0]["vendor"] == "Apple"

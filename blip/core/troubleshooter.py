@@ -32,7 +32,7 @@ def get_default_gateway() -> str | None:
         )
     except (OSError, subprocess.SubprocessError):
         result = None
-    if result is not None:
+    if result is not None and isinstance(result.stdout, str):
         for line in result.stdout.splitlines():
             fields = line.split()
             if len(fields) < 3 or fields[0:2] != ["0.0.0.0", "0.0.0.0"]:
@@ -54,6 +54,8 @@ def get_default_gateway() -> str | None:
             creationflags=creationflags,
         )
     except (OSError, subprocess.SubprocessError):
+        return None
+    if not isinstance(result.stdout, str):
         return None
     for match in re.finditer(r"Default Gateway[^:\r\n]*:\s*([^\r\n]*)", result.stdout, re.I):
         candidates = [match.group(1)]

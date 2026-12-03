@@ -799,7 +799,11 @@ class _ApiController:
         started = time.perf_counter()
         try:
             network = get_local_network_info()
-            gateway = get_default_gateway() or ""
+            gateway = str(
+                self._network_info.get("gateway_ip")
+                or getattr(network, "gateway_ip", "")
+                or ""
+            )
             self._network_info = {
                 "ip_address": network.ip_address,
                 "subnet": network.subnet,

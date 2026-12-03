@@ -1292,7 +1292,7 @@ def format_support_summary(
         lines.append("- None identified.")
     lines.extend(["", "DEVICES"])
     for device in devices:
-        name = device.get("nickname") or device.get("device_name") or device.get("hostname") or "Unknown"
+        name = resolve_device_name(device)
         average = device.get("avg_latency_ms", device.get("avg_latency", device.get("latency_ms", "—")))
         maximum = device.get("max_latency_ms", device.get("max_latency", "—"))
         loss = device.get("packet_loss_pct", device.get("packet_loss", 0))
