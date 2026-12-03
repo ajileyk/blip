@@ -724,6 +724,54 @@ class _ApiController:
             "insights": state["insights"],
         }
 
+    def get_device_history(self, identifier: str, limit: int = 12) -> dict[str, object]:
+        """Return recent scan latency entries for one device matched by MAC or IP."""
+        with self._lock:
+            if self._closed:
+                return {"status": "closed", "entries": []}
+        if not isinstance(identifier, str) or not identifier.strip():
+            return {"status": "ok", "entries": []}
+        needle = identifier.strip()
+        normalized_mac = DatabaseManager.normalize_mac(needle)
+        max_entries = max(1, min(int(limit or 12), 20))
+        entries: list[dict[str, object]] = []
+        try:
+            scans = self.database.scan_history(limit=20)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.exception("Could not read device history for %s.", needle)
+            return {"status": "error", "message": str(exc), "entries": []}
+        for scan in scans:
+            scan_devices = scan.get("devices")
+            if not isinstance(scan_devices, list):
+                continue
+            matched = None
+            for dev in scan_devices:
+                if not isinstance(dev, dict):
+                    continue
+                dev_mac = DatabaseManager.normalize_mac(dev.get("mac_address"))
+                dev_ip = str(dev.get("ip_address") or "").strip()
+                if normalized_mac and dev_mac == normalized_mac:
+                    matched = dev
+                    break
+                if not normalized_mac and dev_ip == needle:
+                    matched = dev
+                    break
+            if matched is None:
+                continue
+            entries.append(
+                {
+                    "scan_id": scan.get("scan_id"),
+                    "timestamp": scan.get("timestamp") or scan.get("started_at") or "",
+                    "avg_latency_ms": _metric_value(matched, "avg_latency_ms", "avg_latency", "latency_ms"),
+                    "max_latency_ms": _metric_value(matched, "max_latency_ms", "max_latency"),
+                    "packet_loss_pct": _metric_value(matched, "packet_loss_pct", "packet_loss"),
+                    "status": str(matched.get("status") or ""),
+                }
+            )
+            if len(entries) >= max_entries:
+                break
+        return {"status": "ok", "entries": entries}
+
     @staticmethod
     def _private_target(target: str) -> str:
         if not isinstance(target, str):
@@ -1075,6 +1123,14 @@ class BlipWebApi:
             controller.rename_device(mac, nickname)
             if controller
             else {"status": "closed"}
+        )
+
+    def get_device_history(self, identifier: str, limit: int = 12) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.get_device_history(identifier, limit=limit)
+            if controller
+            else {"status": "closed", "entries": []}
         )
 
     def start_live_watch(

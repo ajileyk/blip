@@ -499,103 +499,176 @@
             </div>
           </section>
 
-          <section class="page-section" id="page-devices" data-page="devices" aria-label="Devices" hidden>
-            <section class="card devices-card" aria-label="Connected devices">
-              <div class="table-toolbar">
-                <label class="search-field">
-                  <span class="sr-only">Search devices</span>
-                  <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
-                  <input id="device-search" type="search" placeholder="Search devices" autocomplete="off">
-                </label>
-                <div class="toolbar-meta-actions">
-                  <span class="status-pill status-neutral">
-                    <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                    <span id="device-count">No scan yet</span>
-                  </span>
-                  <label class="sort-field">
-                    <span class="sr-only">Sort devices</span>
-                    <select id="device-sort">
-                      <option value="ip_address">Sort: IP address</option>
-                      <option value="hostname">Sort: Name</option>
-                      <option value="avg_latency_ms">Sort: Avg latency</option>
-                      <option value="packet_loss_pct">Sort: Packet loss</option>
-                    </select>
+          <section class="page-section devices-page" id="page-devices" data-page="devices" aria-label="Devices" hidden>
+            <div class="devices-workspace">
+              <div class="devices-main">
+                <div class="table-toolbar">
+                  <label class="search-field">
+                    <span class="sr-only">Search devices</span>
+                    <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
+                    <input id="device-search" type="search" placeholder="Search name, IP, MAC, or vendor" autocomplete="off">
                   </label>
+                  <div class="segmented-control device-filter-control" role="group" aria-label="Filter devices">
+                    <button class="segment-button is-active" type="button" data-device-filter="all" aria-pressed="true">All</button>
+                    <button class="segment-button" type="button" data-device-filter="healthy" aria-pressed="false">Healthy</button>
+                    <button class="segment-button" type="button" data-device-filter="slow" aria-pressed="false">Slow</button>
+                    <button class="segment-button" type="button" data-device-filter="unreachable" aria-pressed="false">Unreachable</button>
+                    <button class="segment-button" type="button" data-device-filter="new" aria-pressed="false">New</button>
+                  </div>
+                  <div class="toolbar-meta-actions">
+                    <span class="status-pill status-neutral">
+                      <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                      <span id="device-count">No scan yet</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div class="devices-surface">
+                  <div class="table-scroll">
+                    <table class="devices-table">
+                      <thead>
+                        <tr>
+                          <th scope="col" class="col-tight" aria-sort="none"><button class="th-sort" type="button" data-sort-key="status" data-tooltip="Healthy: normal · Slow: 100+ ms or loss · Unreachable: no reply.">Status</button></th>
+                          <th scope="col" class="col-device" aria-sort="none"><button class="th-sort" type="button" data-sort-key="hostname" data-tooltip="Nickname or hostname. Click a row to inspect.">Nickname / Hostname</button></th>
+                          <th scope="col" class="col-tight" aria-sort="ascending"><button class="th-sort is-active" type="button" data-sort-key="ip_address" data-tooltip="Local network IPv4 address.">IP</button></th>
+                          <th scope="col" class="col-tight" aria-sort="none"><button class="th-sort" type="button" data-sort-key="mac_address" data-tooltip="Hardware MAC address.">MAC</button></th>
+                          <th scope="col" class="col-vendor" aria-sort="none"><button class="th-sort" type="button" data-sort-key="vendor" data-tooltip="Hardware vendor from offline OUI lookup.">Vendor</button></th>
+                          <th scope="col" class="col-tight" aria-sort="none"><button class="th-sort" type="button" data-sort-key="device_type" data-tooltip="Inferred device category.">Type</button></th>
+                          <th scope="col" class="col-tight" aria-sort="none"><button class="th-sort" type="button" data-sort-key="device_role" data-tooltip="Role on the local subnet.">Role</button></th>
+                          <th scope="col" class="col-latency" aria-sort="none"><button class="th-sort" type="button" data-sort-key="avg_latency_ms" data-tooltip="Green under 50 ms, amber 50–100 ms, red over 100 ms (Avg / Max ms).">Latency range</button></th>
+                          <th scope="col" class="col-tight col-loss" aria-sort="none"><button class="th-sort" type="button" data-sort-key="packet_loss_pct" data-tooltip="Packet loss percentage.">Loss %</button></th>
+                        </tr>
+                      </thead>
+                      <tbody id="device-rows">
+                        <tr class="empty-table-row">
+                          <td colspan="9">
+                            <div class="empty-state-stage devices-empty-stage">
+                              <div class="device-placeholder-rows" aria-hidden="true">
+                                <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                                <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                                <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                                <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                              </div>
+                              <div class="empty-state-overlay">
+                                <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
+                                <strong>Your devices appear after a scan</strong>
+                                <span>Scan your local network to view connected devices.</span>
+                                <button class="button button-secondary button-empty-scan" type="button" data-empty-scan><span>Scan network</span></button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="card-skeleton devices-skeleton" data-skeleton hidden aria-hidden="true">
+                    <div class="skeleton skeleton-row-lg"></div>
+                    <div class="skeleton skeleton-row-lg"></div>
+                    <div class="skeleton skeleton-row-lg"></div>
+                    <div class="skeleton skeleton-row-lg"></div>
+                  </div>
                 </div>
               </div>
-              <div class="table-scroll">
-                <table class="devices-table">
-                  <thead>
-                    <tr>
-                      <th scope="col" aria-sort="none"><button class="th-sort" type="button" data-sort-key="hostname" data-tooltip="Device name, type, and vendor. Click to sort.">Device</button></th>
-                      <th scope="col" aria-sort="ascending"><button class="th-sort is-active" type="button" data-sort-key="ip_address" data-tooltip="Local network address on your router. Click to sort.">IP address</button></th>
-                      <th scope="col"><span class="th-label" tabindex="0" data-tooltip="Unique hardware label assigned to each device.">MAC address</span></th>
-                      <th scope="col"><span class="th-label" tabindex="0" data-tooltip="Green under 50 ms, amber 50–100 ms, red over 100 ms.">Latency range</span></th>
-                      <th scope="col" aria-sort="none"><button class="th-sort" type="button" data-sort-key="avg_latency_ms" data-tooltip="Usual response time in milliseconds. Under 50 ms is good.">Avg latency</button></th>
-                      <th scope="col" aria-sort="none"><button class="th-sort" type="button" data-sort-key="max_latency_ms" data-tooltip="Slowest response recorded. Big jumps can cause stutters.">Max latency</button></th>
-                      <th scope="col" aria-sort="none"><button class="th-sort" type="button" data-sort-key="packet_loss_pct" data-tooltip="Checks that received no answer. Even 1–2% can cause glitches.">Packet loss</button></th>
-                      <th scope="col"><span class="th-label" tabindex="0" data-tooltip="Healthy: normal · Slow: 100+ ms or loss · Unreachable: no reply.">Status</span></th>
-                    </tr>
-                  </thead>
-                  <tbody id="device-rows">
-                    <tr class="empty-table-row">
-                      <td colspan="8">
-                        <div class="empty-state-stage devices-empty-stage">
-                          <div class="device-placeholder-rows" aria-hidden="true">
-                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                            <div class="device-placeholder-row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-                          </div>
-                          <div class="empty-state-overlay">
-                            <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
-                            <strong>Your devices appear after a scan</strong>
-                            <span>Scan your local network to view connected devices.</span>
-                            <button class="button button-secondary button-empty-scan" type="button" data-empty-scan><span>Scan network</span></button>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div class="card-skeleton devices-skeleton" data-skeleton hidden aria-hidden="true">
-                <div class="skeleton skeleton-row-lg"></div>
-                <div class="skeleton skeleton-row-lg"></div>
-                <div class="skeleton skeleton-row-lg"></div>
-                <div class="skeleton skeleton-row-lg"></div>
-              </div>
-              <template id="device-row-template">
-                <tr>
-                  <td>
-                    <div class="device-identity">
-                      <span class="device-type-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
-                      <span class="device-name">Device name</span>
-                      <span class="new-device-badge" data-tooltip="First time seen on this network" hidden>NEW</span>
+
+              <aside class="device-inspector" id="device-inspector" aria-label="Device inspector" hidden>
+                <div class="inspector-header">
+                  <div class="inspector-identity">
+                    <span class="device-type-icon" id="inspector-type-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
+                    <div class="inspector-title-wrap">
+                      <h3 id="inspector-title">Device</h3>
+                      <span class="status-pill status-neutral" id="inspector-status-pill"><span>—</span></span>
                     </div>
-                  </td>
-                  <td class="numeric-cell">192.168.1.2</td>
-                  <td class="mono-cell">00:00:00:00:00:00</td>
-                  <td>
-                    <div class="latency-range" role="img" aria-label="Latency range: 42 milliseconds">
-                      <span class="latency-range-track">
-                        <span class="latency-healthy-zone"></span>
-                        <span class="latency-slow-zone"></span>
-                        <span class="latency-bad-zone"></span>
-                        <span class="latency-range-marker"></span>
-                      </span>
-                      <span class="latency-range-label">42 ms</span>
+                  </div>
+                  <button class="icon-button" id="inspector-close" type="button" aria-label="Close inspector">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+                  </button>
+                </div>
+
+                <div class="inspector-body">
+                  <section class="inspector-section">
+                    <form class="inspector-nickname-form" id="inspector-nickname-form">
+                      <label class="field-label" for="inspector-nickname-input">Nickname</label>
+                      <div class="inspector-nickname-row">
+                        <label class="search-field inspector-input-wrap">
+                          <span class="sr-only">Device nickname</span>
+                          <input id="inspector-nickname-input" type="text" maxlength="64" autocomplete="off" placeholder="Set custom nickname">
+                        </label>
+                        <button class="button button-secondary" id="inspector-nickname-save" type="submit">Save</button>
+                      </div>
+                      <p class="inspector-inline-note" id="inspector-nickname-status" role="status" aria-live="polite"></p>
+                    </form>
+                  </section>
+
+                  <section class="inspector-section">
+                    <div class="inspector-section-title">Quick actions</div>
+                    <div class="inspector-action-bar">
+                      <button class="button button-secondary" id="inspector-open-live-watch" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+                        <span>Open in Live Watch</span>
+                      </button>
+                      <button class="button button-secondary" id="inspector-scan-ports" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+                        <span>Scan Ports</span>
+                      </button>
                     </div>
-                  </td>
-                  <td class="numeric-cell">42 ms</td>
-                  <td class="numeric-cell">57 ms</td>
-                  <td class="numeric-cell">0%</td>
-                  <td>
-                    <span class="status-pill status-ok"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Healthy</span></span>
-                  </td>
-                </tr>
-              </template>
-            </section>
+                  </section>
+
+                  <section class="inspector-section">
+                    <div class="inspector-section-title">Device details</div>
+                    <dl class="inspector-details" id="inspector-details"></dl>
+                  </section>
+
+                  <section class="inspector-section">
+                    <div class="inspector-section-heading">
+                      <span class="inspector-section-title">Open ports</span>
+                      <span class="status-pill status-neutral" id="inspector-ports-state"><span>Not scanned</span></span>
+                    </div>
+                    <div class="inspector-ports-list" id="inspector-ports-list">
+                      <p class="inspector-muted">Run Scan Ports to inspect open services on this device.</p>
+                    </div>
+                  </section>
+
+                  <section class="inspector-section">
+                    <div class="inspector-section-title">Recent latency history</div>
+                    <div class="inspector-history-list" id="inspector-history-list">
+                      <p class="inspector-muted">No prior scan records yet.</p>
+                    </div>
+                  </section>
+                </div>
+              </aside>
+            </div>
+
+            <template id="device-row-template">
+              <tr>
+                <td class="col-tight">
+                  <span class="status-pill status-ok"><span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-check"></use></svg></span><span>Healthy</span></span>
+                </td>
+                <td class="col-device">
+                  <div class="device-identity">
+                    <span class="device-name">Device name</span>
+                    <span class="device-subname" hidden></span>
+                    <span class="new-device-badge" data-tooltip="First time seen on this network" hidden>NEW</span>
+                  </div>
+                </td>
+                <td class="col-tight numeric-cell">192.168.1.2</td>
+                <td class="col-tight mono-cell">00:00:00:00:00:00</td>
+                <td class="col-vendor"><span class="vendor-text">Unknown</span></td>
+                <td class="col-tight"><span class="device-type-cell">Local</span></td>
+                <td class="col-tight"><span class="device-role-cell">Local Device</span></td>
+                <td class="col-latency">
+                  <div class="latency-range" role="img" aria-label="Latency range: 42 milliseconds">
+                    <span class="latency-range-track">
+                      <span class="latency-healthy-zone"></span>
+                      <span class="latency-slow-zone"></span>
+                      <span class="latency-bad-zone"></span>
+                      <span class="latency-range-marker"></span>
+                    </span>
+                    <span class="latency-range-label">42 ms</span>
+                  </div>
+                </td>
+                <td class="col-tight numeric-cell col-loss">0%</td>
+              </tr>
+            </template>
           </section>
 
           <section class="page-section live-watch-page" id="page-ping-test" data-page="ping-test" aria-label="Live Watch" hidden>

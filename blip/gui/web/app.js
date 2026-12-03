@@ -86,6 +86,11 @@
   let trendMode = "typical";
   let sortKey = "ip_address";
   let sortDirection = "asc";
+  let deviceFilter = "all";
+  let inspectedDeviceKey = "";
+  let inspectorReturnFocusTarget = null;
+  let inspectorPendingPortIp = "";
+  const deviceHistoryCache = new Map();
   let liveWatchRunning = false;
   let liveWatchInterval = 1;
   let liveHistory = [];
@@ -898,6 +903,7 @@
     if (!target) return;
     hideTooltip();
     closeHelpPopover(false);
+    if (name !== "devices") closeDeviceInspector(false);
     setText("topbar-page-title", PAGE_TITLES[name] || "Dashboard");
     document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page !== target; });
     document.querySelectorAll(".toolbar-group[data-toolbar-pages]").forEach((group) => {
@@ -916,11 +922,27 @@
     if (name === "ping-test") requestAnimationFrame(() => renderLiveChart());
   }
 
+  function deviceKey(device) {
+    if (!device) return "";
+    const mac = String(device.mac_address || "").trim().toUpperCase().replace(/-/g, ":");
+    if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) return mac;
+    return String(device.ip_address || "").trim();
+  }
+
+  function inspectedDevice() {
+    if (!inspectedDeviceKey) return null;
+    return devices.find((item) => deviceKey(item) === inspectedDeviceKey) || null;
+  }
+
   function sortFieldValue(device, key) {
     if (key === "hostname") return String(device.nickname || device.hostname || device.ip_address || "");
     if (key === "avg_latency_ms") return device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms;
     if (key === "max_latency_ms") return device.max_latency_ms ?? device.max_latency;
     if (key === "packet_loss_pct") return device.packet_loss_pct ?? device.packet_loss;
+    if (key === "status") {
+      const s = String(device.status || "").toLowerCase();
+      return s === "unreachable" ? 0 : s === "slow" ? 1 : 2;
+    }
     return device[key] ?? "";
   }
 
@@ -936,11 +958,13 @@
       if (th) {
         th.setAttribute("aria-sort", active ? (sortDirection === "desc" ? "descending" : "ascending") : "none");
       }
+      if (active) button.dataset.sortDir = sortDirection;
+      else delete button.dataset.sortDir;
     });
   }
 
   function refreshDeviceTruncationTooltips() {
-    document.querySelectorAll("#device-rows .device-name, #device-rows .device-detail, #device-rows .mono-cell").forEach((element) => {
+    document.querySelectorAll("#device-rows .device-name, #device-rows .device-subname, #device-rows .vendor-text, #device-rows .mono-cell").forEach((element) => {
       const fullText = element.dataset.fullText || "";
       const truncated = Boolean(fullText) && element.scrollWidth > element.clientWidth + 1;
       if (truncated) {
@@ -953,15 +977,26 @@
     });
   }
 
+  function matchesDeviceFilter(device) {
+    if (deviceFilter === "all") return true;
+    if (deviceFilter === "new") return Boolean(device.is_new);
+    const loss = number(device.packet_loss_pct ?? device.packet_loss) ?? 0;
+    const status = String(device.status || (loss >= 100 ? "Unreachable" : "Healthy")).trim().toLowerCase();
+    return status === deviceFilter;
+  }
+
   function renderDevices() {
     const body = document.getElementById("device-rows");
     const template = document.getElementById("device-row-template");
-    const search = document.getElementById("device-search").value.trim().toLowerCase();
+    const searchInput = document.getElementById("device-search");
+    const search = searchInput ? searchInput.value.trim().toLowerCase() : "";
     syncDeviceSortControls();
-    const visible = devices.filter((device) =>
-      [device.nickname, device.hostname, device.vendor, device.device_role, device.ip_address, device.mac_address]
-        .join(" ").toLowerCase().includes(search)
-    );
+    const visible = devices.filter((device) => {
+      if (!matchesDeviceFilter(device)) return false;
+      if (!search) return true;
+      return [device.nickname, device.hostname, device.vendor, device.device_role, device.device_type, device.ip_address, device.mac_address, device.status]
+        .join(" ").toLowerCase().includes(search);
+    });
     visible.sort((a, b) => {
       const rawA = sortFieldValue(a, sortKey);
       const rawB = sortFieldValue(b, sortKey);
@@ -979,14 +1014,14 @@
       const row = document.createElement("tr");
       row.className = "empty-table-row";
       const cell = document.createElement("td");
-      cell.colSpan = 8;
+      cell.colSpan = 9;
       if (devices.length) {
         const empty = document.createElement("div");
         empty.className = "empty-state";
         const heading = document.createElement("strong");
         heading.textContent = "No matching devices";
         const description = document.createElement("span");
-        description.textContent = "Try a different search.";
+        description.textContent = "Try clearing the search box or choosing a different filter.";
         empty.append(heading, description);
         cell.append(empty);
       } else {
@@ -1004,7 +1039,7 @@
         const description = document.createElement("span");
         description.textContent = "Scan your local network to view connected devices.";
         const scanButton = document.createElement("button");
-        scanButton.className = "button button-primary button-empty-scan";
+        scanButton.className = "button button-secondary button-empty-scan";
         scanButton.type = "button";
         scanButton.dataset.emptyScan = "";
         scanButton.innerHTML = `<span>${latestScan ? "Scan again" : "Scan network"}</span>`;
@@ -1022,66 +1057,65 @@
       phone: "Phone",
       tv: "TV / Media",
       iot: "Smart device",
-      devices: "Local device",
+      devices: "Local",
     };
     visible.forEach((device) => {
       const row = template.content.firstElementChild.cloneNode(true);
       const ip = String(device.ip_address || "");
       const mac = String(device.mac_address || "");
+      const key = deviceKey(device);
       row.dataset.ip = ip;
       row.dataset.mac = mac;
+      row.dataset.deviceKey = key;
       row.setAttribute("role", "button");
       row.tabIndex = 0;
-      const identity = row.querySelector(".device-identity");
-      const badge = row.querySelector(".new-device-badge");
-      identity.replaceChildren();
-      const rawType = String(device.device_type || "").toLowerCase();
-      const type = ["router", "laptop", "phone", "tv", "iot"].includes(rawType) ? rawType : "devices";
-      const typeIcon = document.createElement("span");
-      typeIcon.className = "device-type-icon";
-      typeIcon.setAttribute("aria-hidden", "true");
-      typeIcon.innerHTML = icon(type);
-      const labels = document.createElement("span");
-      labels.className = "device-identity-labels";
-      const displayName = String(device.nickname || device.hostname || ip || "Unknown device");
-      const name = document.createElement("span");
-      name.className = "device-name";
-      name.textContent = displayName;
-      name.dataset.fullText = displayName;
-      const detailText = String(device.vendor || device.device_role || typeLabels[type] || "Local device");
-      const detail = document.createElement("span");
-      detail.className = "device-detail";
-      detail.textContent = detailText;
-      detail.dataset.fullText = detailText;
-      labels.append(name, detail);
-      badge.hidden = !device.is_new;
-      if (device.is_new) badge.tabIndex = 0;
-      else badge.removeAttribute("tabindex");
-      identity.append(typeIcon, labels, badge);
-      row.setAttribute(
-        "aria-label",
-        `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "unknown IP"}. Press Enter to rename.`,
-      );
-      row.addEventListener("click", () => {
-        if (window.getSelection && window.getSelection().toString().trim()) return;
-        openNicknameEditor(device);
-      });
-      row.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          openNicknameEditor(device);
-        }
-      });
+      const isSelected = Boolean(inspectedDeviceKey && key === inspectedDeviceKey);
+      row.classList.toggle("is-selected", isSelected);
+
       const cells = row.querySelectorAll("td");
-      cells[1].textContent = ip || "—";
-      cells[2].textContent = mac || "—";
-      cells[2].dataset.fullText = mac || "";
       const average = number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms);
       const maximum = number(device.max_latency_ms ?? device.max_latency);
       const loss = number(device.packet_loss_pct ?? device.packet_loss);
-      const range = row.querySelector(".latency-range");
-      const marker = row.querySelector(".latency-range-marker");
-      const rangeLabel = row.querySelector(".latency-range-label");
+      const status = String(device.status || (loss !== null && loss >= 100 ? "Unreachable" : "Healthy"));
+      const style = statusStyle(status);
+      setPill(cells[0].querySelector(".status-pill"), status, style.tone);
+
+      const identity = cells[1].querySelector(".device-identity");
+      const nameNode = identity.querySelector(".device-name");
+      const subNode = identity.querySelector(".device-subname");
+      const badge = identity.querySelector(".new-device-badge");
+      const nicknameText = device.nickname ? String(device.nickname).trim() : "";
+      const hostnameText = device.hostname && device.hostname !== "Unknown" ? String(device.hostname).trim() : "";
+      const displayName = String(nicknameText || hostnameText || ip || "Unknown device");
+      nameNode.textContent = displayName;
+      nameNode.dataset.fullText = displayName;
+      if (nicknameText && hostnameText && nicknameText !== hostnameText) {
+        subNode.hidden = false;
+        subNode.textContent = `(${hostnameText})`;
+        subNode.dataset.fullText = hostnameText;
+      } else {
+        subNode.hidden = true;
+        subNode.textContent = "";
+      }
+      badge.hidden = !device.is_new;
+
+      cells[2].textContent = ip || "—";
+      cells[3].textContent = mac || "—";
+      cells[3].dataset.fullText = mac || "";
+
+      const vendorText = String(device.vendor || "Unknown Vendor");
+      const vendorSpan = cells[4].querySelector(".vendor-text");
+      vendorSpan.textContent = vendorText;
+      vendorSpan.dataset.fullText = vendorText;
+
+      const rawType = String(device.device_type || "").toLowerCase();
+      const type = ["router", "laptop", "phone", "tv", "iot"].includes(rawType) ? rawType : "devices";
+      cells[5].querySelector(".device-type-cell").textContent = typeLabels[type] || "Local";
+      cells[6].querySelector(".device-role-cell").textContent = String(device.device_role || "Local Device");
+
+      const range = cells[7].querySelector(".latency-range");
+      const marker = cells[7].querySelector(".latency-range-marker");
+      const rangeLabel = cells[7].querySelector(".latency-range-label");
       if (average === null) {
         range.classList.add("is-unreachable");
         marker.hidden = true;
@@ -1091,18 +1125,307 @@
         range.classList.remove("is-unreachable");
         marker.hidden = false;
         marker.style.left = `${clamp(average / 200 * 100, 3, 97)}%`;
-        rangeLabel.textContent = `${formatNumber(average)} ms`;
+        rangeLabel.textContent = maximum !== null && maximum !== average
+          ? `${formatNumber(average)} / ${formatNumber(maximum)} ms`
+          : `${formatNumber(average)} ms`;
         range.setAttribute("aria-label", `Average latency ${formatNumber(average)} milliseconds; maximum ${formatNumber(maximum)} milliseconds`);
       }
-      cells[4].textContent = average === null ? "—" : `${formatNumber(average)} ms`;
-      cells[5].textContent = maximum === null ? "—" : `${formatNumber(maximum)} ms`;
-      cells[6].textContent = loss === null ? "—" : `${formatNumber(loss)}%`;
-      const status = String(device.status || (loss >= 100 ? "Unreachable" : "Healthy"));
-      const style = statusStyle(status);
-      setPill(cells[7].querySelector(".status-pill"), status, style.tone);
+
+      cells[8].textContent = loss === null ? "—" : `${formatNumber(loss)}%`;
+
+      row.setAttribute(
+        "aria-label",
+        `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "unknown IP"}, ${status}. Click or press Enter to inspect.`,
+      );
+      row.addEventListener("click", () => {
+        if (window.getSelection && window.getSelection().toString().trim()) return;
+        openDeviceInspector(device, row);
+      });
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openDeviceInspector(device, row);
+        }
+      });
       body.append(row);
     });
+    const activeInspected = inspectedDevice();
+    if (activeInspected) renderDeviceInspector(activeInspected);
     requestAnimationFrame(refreshDeviceTruncationTooltips);
+  }
+
+  function openDeviceInspector(device, triggerRow) {
+    if (!device) return;
+    const inspector = document.getElementById("device-inspector");
+    if (!inspector) return;
+    inspectedDeviceKey = deviceKey(device);
+    inspectorReturnFocusTarget = triggerRow || document.activeElement;
+    inspector.hidden = false;
+    document.querySelectorAll("#device-rows tr[data-device-key]").forEach((row) => {
+      row.classList.toggle("is-selected", row.dataset.deviceKey === inspectedDeviceKey);
+    });
+    renderDeviceInspector(device);
+    fetchInspectorHistory(device);
+  }
+
+  function closeDeviceInspector(restoreFocus = true) {
+    const inspector = document.getElementById("device-inspector");
+    if (!inspector || inspector.hidden) return;
+    inspector.hidden = true;
+    inspectedDeviceKey = "";
+    document.querySelectorAll("#device-rows tr.is-selected").forEach((row) => row.classList.remove("is-selected"));
+    if (restoreFocus && inspectorReturnFocusTarget && typeof inspectorReturnFocusTarget.focus === "function" && inspectorReturnFocusTarget.isConnected) {
+      inspectorReturnFocusTarget.focus();
+    }
+    inspectorReturnFocusTarget = null;
+  }
+
+  function localDeviceHistoryEntries(device) {
+    const targetMac = String(device.mac_address || "").trim().toUpperCase().replace(/-/g, ":");
+    const hasMac = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(targetMac);
+    const targetIp = String(device.ip_address || "").trim();
+    const entries = [];
+    for (const scan of scanHistory) {
+      const scanDevices = Array.isArray(scan && scan.devices) ? scan.devices : [];
+      const matched = scanDevices.find((item) => {
+        if (!item) return false;
+        const m = String(item.mac_address || "").trim().toUpperCase().replace(/-/g, ":");
+        if (hasMac && m === targetMac) return true;
+        return !hasMac && String(item.ip_address || "").trim() === targetIp;
+      });
+      if (!matched) continue;
+      entries.push({
+        scan_id: scan.scan_id,
+        timestamp: scan.timestamp || scan.started_at || "",
+        avg_latency_ms: matched.avg_latency_ms ?? matched.avg_latency ?? matched.latency_ms,
+        max_latency_ms: matched.max_latency_ms ?? matched.max_latency,
+        packet_loss_pct: matched.packet_loss_pct ?? matched.packet_loss,
+        status: matched.status || "Healthy",
+      });
+      if (entries.length >= 10) break;
+    }
+    return entries;
+  }
+
+  async function fetchInspectorHistory(device) {
+    const key = deviceKey(device);
+    if (!key) return;
+    renderInspectorHistory(deviceHistoryCache.get(key) || localDeviceHistoryEntries(device));
+    try {
+      const bridge = window.pywebview && window.pywebview.api;
+      if (!bridge || typeof bridge.get_device_history !== "function") return;
+      const result = await bridge.get_device_history(key, 12);
+      if (result && result.status === "ok" && Array.isArray(result.entries)) {
+        deviceHistoryCache.set(key, result.entries);
+        if (inspectedDeviceKey === key) renderInspectorHistory(result.entries);
+      }
+    } catch (_error) {
+      // Keep local scanHistory fallback seamlessly.
+    }
+  }
+
+  function renderInspectorHistory(entries) {
+    const container = document.getElementById("inspector-history-list");
+    if (!container) return;
+    container.replaceChildren();
+    if (!Array.isArray(entries) || !entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "inspector-muted";
+      empty.textContent = "No scan history records for this device yet.";
+      container.append(empty);
+      return;
+    }
+    entries.slice(0, 8).forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = "inspector-history-row";
+      const time = document.createElement("span");
+      time.className = "inspector-history-time";
+      time.textContent = formatDate(entry.timestamp);
+      const avg = number(entry.avg_latency_ms);
+      const max = number(entry.max_latency_ms);
+      const loss = number(entry.packet_loss_pct);
+      const metrics = document.createElement("span");
+      metrics.className = "inspector-history-metrics";
+      metrics.textContent = avg === null
+        ? `Timeout${loss !== null ? ` · ${formatNumber(loss)}%` : ""}`
+        : `${formatNumber(avg)} ms${max !== null ? ` / max ${formatNumber(max)}` : ""}${loss ? ` · ${formatNumber(loss)}%` : ""}`;
+      row.append(time, metrics);
+      container.append(row);
+    });
+  }
+
+  function renderInspectorPorts(device) {
+    const list = document.getElementById("inspector-ports-list");
+    const statePill = document.getElementById("inspector-ports-state");
+    if (!list) return;
+    const ip = String(device.ip_address || "");
+    const hasCached = securityResults.has(ip);
+    const savedPorts = Array.isArray(device.open_ports) ? normalizePorts(device.open_ports) : [];
+    const ports = hasCached ? securityResults.get(ip) : (savedPorts.length ? savedPorts : null);
+    list.replaceChildren();
+    if (inspectorPendingPortIp && inspectorPendingPortIp === ip) {
+      setPill(statePill, "Scanning", "info");
+      const scanningMsg = document.createElement("p");
+      scanningMsg.className = "inspector-muted";
+      scanningMsg.textContent = `Checking common TCP ports on ${ip}…`;
+      list.append(scanningMsg);
+      return;
+    }
+    if (ports === null) {
+      setPill(statePill, "Not scanned", "neutral");
+      const msg = document.createElement("p");
+      msg.className = "inspector-muted";
+      msg.textContent = "Run Scan Ports to inspect open services on this device.";
+      list.append(msg);
+      return;
+    }
+    if (!ports.length) {
+      setPill(statePill, "None open", "ok");
+      const msg = document.createElement("p");
+      msg.className = "inspector-muted";
+      msg.textContent = "No common open ports detected.";
+      list.append(msg);
+      return;
+    }
+    const items = ports.map((port) => ({
+      port,
+      ...(PORT_DETAILS[port] || { service: "Unknown service", risk: "Info" }),
+    })).sort((a, b) => riskRank(a.risk) - riskRank(b.risk) || a.port - b.port);
+    const hasConcern = items.some((item) => item.risk === "High" || item.risk === "Medium");
+    setPill(statePill, `${items.length} open`, hasConcern ? "warn" : "ok");
+    items.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "inspector-port-row";
+      const label = document.createElement("strong");
+      label.textContent = `${item.service} · Port ${item.port}`;
+      const pill = document.createElement("span");
+      const tone = item.risk === "High" ? "bad" : item.risk === "Medium" ? "warn" : "info";
+      setPill(pill, item.risk, tone);
+      row.append(label, pill);
+      list.append(row);
+    });
+  }
+
+  function renderDeviceInspector(device) {
+    if (!device) return;
+    const rawType = String(device.device_type || "").toLowerCase();
+    const type = ["router", "laptop", "phone", "tv", "iot"].includes(rawType) ? rawType : "devices";
+    const typeNames = {
+      router: "Router",
+      laptop: "Computer",
+      phone: "Phone",
+      tv: "TV / Media",
+      iot: "Smart device",
+      devices: "Local device",
+    };
+    const iconBox = document.getElementById("inspector-type-icon");
+    if (iconBox) iconBox.innerHTML = icon(type);
+    const displayName = String(device.nickname || device.hostname || device.ip_address || "Device");
+    setText("inspector-title", displayName);
+    const status = String(device.status || "Healthy");
+    setPill(document.getElementById("inspector-status-pill"), status, statusStyle(status).tone);
+
+    const input = document.getElementById("inspector-nickname-input");
+    if (input && document.activeElement !== input) {
+      input.value = String(device.nickname || "");
+    }
+    setText("inspector-nickname-status", "");
+
+    const details = document.getElementById("inspector-details");
+    if (details) {
+      details.replaceChildren();
+      const average = number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms);
+      const maximum = number(device.max_latency_ms ?? device.max_latency);
+      const loss = number(device.packet_loss_pct ?? device.packet_loss);
+      [
+        ["Hostname", device.hostname || "Unknown", false],
+        ["IP address", device.ip_address || "—", true],
+        ["MAC address", device.mac_address || "—", true],
+        ["Vendor", device.vendor || "Unknown Vendor", false],
+        ["Type", typeNames[type] || "Local device", false],
+        ["Role", device.device_role || "Local Device", false],
+        ["Avg latency", average === null ? "—" : `${formatNumber(average)} ms`, false],
+        ["Max latency", maximum === null ? "—" : `${formatNumber(maximum)} ms`, false],
+        ["Packet loss", loss === null ? "—" : `${formatNumber(loss)}%`, false],
+        ["Discovery", device.is_new ? "New this scan" : "Known device", false],
+      ].forEach(([label, val, mono]) => {
+        const row = document.createElement("div");
+        row.className = "inspector-detail-row";
+        const dt = document.createElement("dt");
+        dt.textContent = label;
+        const dd = document.createElement("dd");
+        if (mono) dd.className = "is-mono";
+        dd.textContent = String(val);
+        row.append(dt, dd);
+        details.append(row);
+      });
+    }
+    const scanBtn = document.getElementById("inspector-scan-ports");
+    if (scanBtn) {
+      const busy = Boolean(inspectorPendingPortIp && inspectorPendingPortIp === String(device.ip_address || ""));
+      scanBtn.disabled = busy;
+    }
+    renderInspectorPorts(device);
+  }
+
+  async function saveInspectorNickname(event) {
+    event.preventDefault();
+    const device = inspectedDevice();
+    if (!device) return;
+    const rawMac = String(device.mac_address || "").trim();
+    if (!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(rawMac)) {
+      openAlertDialog({
+        title: "Device cannot be renamed",
+        message: "This device has no valid MAC address recorded yet, so a persistent nickname cannot be saved.",
+        tone: "warn",
+        confirmLabel: "OK",
+      });
+      return;
+    }
+    const input = document.getElementById("inspector-nickname-input");
+    const button = document.getElementById("inspector-nickname-save");
+    const status = document.getElementById("inspector-nickname-status");
+    const nickname = input ? input.value.trim() : "";
+    button.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const result = await getBridge().rename_device(rawMac, nickname);
+      if (!result || result.status !== "saved") throw new Error(result && result.message || "Could not save nickname.");
+      nicknames = result.nicknames || nicknames;
+      const canonicalMac = String(result.mac_address || rawMac).trim().toUpperCase().replace(/-/g, ":");
+      const updatedNickname = typeof result.nickname === "string" ? result.nickname : nickname;
+      device.mac_address = canonicalMac;
+      device.nickname = updatedNickname;
+      if (result.latest_scan && typeof result.latest_scan === "object") {
+        latestScan = result.latest_scan;
+        devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : devices;
+      } else if (Array.isArray(result.devices)) {
+        devices = result.devices.slice();
+        if (latestScan) latestScan.devices = devices;
+      } else {
+        devices.forEach((item) => {
+          if (String(item.mac_address || "").trim().toUpperCase().replace(/-/g, ":") === canonicalMac) {
+            item.mac_address = canonicalMac;
+            item.nickname = updatedNickname;
+          }
+        });
+      }
+      if (result.action_plan && typeof result.action_plan === "object") actionPlan = result.action_plan;
+      if (Array.isArray(result.insights)) insights = result.insights;
+      inspectedDeviceKey = canonicalMac;
+      renderDevices();
+      populateDeviceSelect("live-watch-target", "Select a scanned device", true);
+      populateDeviceSelect("security-device", "Choose a device");
+      renderSecurity();
+      renderInsights();
+      renderActions();
+      renderReports();
+      status.textContent = updatedNickname ? "Saved." : "Nickname cleared.";
+    } catch (error) {
+      status.textContent = error.message || "Could not save nickname.";
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function openNicknameEditor(device) {
@@ -1552,7 +1875,10 @@
       }
     } catch (error) {
       pendingPortScan = null;
+      inspectorPendingPortIp = "";
       setPill(document.getElementById("security-state"), "Check failed", "bad");
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
       showActionStatus(error.message, "bad");
     }
   }
@@ -2230,11 +2556,65 @@
     document.getElementById("export-pdf-button").addEventListener("click", () => exportReport("pdf"));
     document.getElementById("export-html-button").addEventListener("click", () => exportReport("html"));
     document.getElementById("copy-summary-button").addEventListener("click", copySupportSummary);
-    document.getElementById("device-search").addEventListener("input", renderDevices);
-    document.getElementById("device-sort").addEventListener("change", (event) => {
+    document.getElementById("device-search")?.addEventListener("input", renderDevices);
+    document.getElementById("device-sort")?.addEventListener("change", (event) => {
       sortKey = event.target.value || "ip_address";
       sortDirection = "asc";
       renderDevices();
+    });
+    document.querySelectorAll("[data-device-filter]").forEach((button) => {
+      button.addEventListener("click", () => {
+        deviceFilter = button.dataset.deviceFilter || "all";
+        document.querySelectorAll("[data-device-filter]").forEach((segment) => {
+          const active = segment === button;
+          segment.classList.toggle("is-active", active);
+          segment.setAttribute("aria-pressed", String(active));
+        });
+        renderDevices();
+      });
+    });
+    document.getElementById("inspector-close")?.addEventListener("click", () => closeDeviceInspector(true));
+    document.getElementById("inspector-nickname-form")?.addEventListener("submit", saveInspectorNickname);
+    document.getElementById("inspector-open-live-watch")?.addEventListener("click", () => {
+      const device = inspectedDevice();
+      const ip = device && String(device.ip_address || "");
+      if (!ip) return;
+      const select = document.getElementById("live-watch-target");
+      if (select) {
+        if (!Array.from(select.options).some((opt) => opt.value === ip)) {
+          select.add(new Option(`${deviceName(ip)} · ${ip}`, ip));
+        }
+        if (select.value !== ip) {
+          liveHistory = [];
+          select.value = ip;
+        }
+      }
+      navigateToPage("ping-test");
+      requestAnimationFrame(() => renderLiveChart());
+    });
+    document.getElementById("inspector-scan-ports")?.addEventListener("click", async () => {
+      const device = inspectedDevice();
+      const ip = device && String(device.ip_address || "");
+      if (!ip) return;
+      inspectorPendingPortIp = ip;
+      renderDeviceInspector(device);
+      try {
+        await startPortScan(ip);
+      } catch (_error) {
+        inspectorPendingPortIp = "";
+        renderDeviceInspector(device);
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const inspector = document.getElementById("device-inspector");
+      const popover = document.getElementById("help-popover");
+      const nicknameOpen = document.getElementById("nickname-modal")?.open;
+      const alertOpen = document.getElementById("alert-dialog")?.open;
+      if (inspector && !inspector.hidden && (!popover || popover.hidden) && !nicknameOpen && !alertOpen) {
+        event.preventDefault();
+        closeDeviceInspector(true);
+      }
     });
     document.querySelectorAll(".th-sort").forEach((button) => {
       button.addEventListener("click", () => {
@@ -2416,14 +2796,22 @@
     window.addEventListener("blip:port-scan-complete", (event) => {
       const result = event.detail || {};
       const ip = String(result.ip_address || "");
+      if (inspectorPendingPortIp && ip && inspectorPendingPortIp === ip) {
+        inspectorPendingPortIp = "";
+      }
       if (pendingPortScan && ip && pendingPortScan !== ip) return;
       pendingPortScan = null;
       securityResults.set(ip, normalizePorts(result.open_ports));
       renderSecurity();
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
     });
     window.addEventListener("blip:port-scan-error", (event) => {
+      inspectorPendingPortIp = "";
       pendingPortScan = null;
       setPill(document.getElementById("security-state"), "Check failed", "bad");
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
       showActionStatus(event.detail && event.detail.message || "The device port check failed.");
     });
 
