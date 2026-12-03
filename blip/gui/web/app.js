@@ -171,11 +171,28 @@
     return parsed === null ? "—" : Number.isInteger(parsed) ? String(parsed) : parsed.toFixed(digits);
   }
 
+  function formatMs(value) {
+    const parsed = number(value);
+    return parsed === null ? "—" : `${Math.round(parsed)} ms`;
+  }
+
   function formatDate(value) {
     if (!value) return "Not yet scanned";
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return String(value);
     return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+  }
+
+  function formatCompactDate(value) {
+    if (!value) return "Not yet scanned";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return String(value);
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(parsed);
   }
 
   function setText(id, value) {
@@ -359,7 +376,16 @@
   }
 
   function setConnectionStatus(label, tone) {
-    setPill(document.getElementById("connection-status"), label, tone);
+    const el = document.getElementById("connection-status");
+    if (!el) return;
+    el.className = "statusbar-status";
+    el.dataset.tone = tone || "neutral";
+    const dot = document.createElement("span");
+    dot.className = "statusbar-status-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.textContent = label;
+    el.replaceChildren(dot, text);
   }
 
   function updateState(state) {
@@ -432,7 +458,6 @@
     renderRadar(latestRadarAxes);
     renderTrend();
     renderInsights();
-    renderActions();
     renderDevices();
     populateDeviceSelect("live-watch-target", "Select a scanned device", true);
     populateDeviceSelect("security-device", "Choose a device");
@@ -442,7 +467,7 @@
   }
 
   function renderHeader() {
-    setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "neutral");
+    setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", latestScan ? "ok" : "neutral");
     const activeIp = (networkInfo && networkInfo.ip_address) || "—";
     const activeSubnet = (networkInfo && (networkInfo.network_cidr || networkInfo.subnet))
       || (latestScan && (latestScan.subnet || latestScan.network))
@@ -574,7 +599,6 @@
     const curAvg = curAvgRaw === null ? null : Math.round(curAvgRaw);
     const prevAvgRaw = prevEntry ? scanLatencyAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_latency_ms) : null);
     const prevAvg = prevAvgRaw === null ? null : Math.round(prevAvgRaw);
-    const avgTone = curAvg === null ? "" : curAvg >= 100 ? "is-bad" : curAvg >= 50 ? "is-warn" : "";
     let avgDeltaText = "First scan";
     let avgDeltaClass = "";
     if (curAvg !== null && prevAvg !== null) {
@@ -589,14 +613,13 @@
         avgDeltaText = "No change";
       }
     }
-    renderMetricValueAndDelta("summary-avg-latency", "summary-avg-delta", curAvg === null ? "—" : `${curAvg} ms`, avgTone, avgDeltaText, avgDeltaClass);
+    renderMetricValueAndDelta("summary-avg-latency", "summary-avg-delta", curAvg === null ? "—" : `${curAvg} ms`, "", avgDeltaText, avgDeltaClass);
 
     // 3. Max latency (whole ms)
     const curMaxRaw = scanMaxLatency(latestScan);
     const curMax = curMaxRaw === null ? null : Math.round(curMaxRaw);
     const prevMaxRaw = prevEntry ? scanMaxLatency(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_max_latency_ms) : null);
     const prevMax = prevMaxRaw === null ? null : Math.round(prevMaxRaw);
-    const maxTone = curMax === null ? "" : curMax >= 250 ? "is-bad" : curMax >= 100 ? "is-warn" : "";
     let maxDeltaText = "First scan";
     let maxDeltaClass = "";
     if (curMax !== null && prevMax !== null) {
@@ -611,12 +634,11 @@
         maxDeltaText = "No change";
       }
     }
-    renderMetricValueAndDelta("summary-max-latency", "summary-max-delta", curMax === null ? "—" : `${curMax} ms`, maxTone, maxDeltaText, maxDeltaClass);
+    renderMetricValueAndDelta("summary-max-latency", "summary-max-delta", curMax === null ? "—" : `${curMax} ms`, "", maxDeltaText, maxDeltaClass);
 
     // 4. Packet loss
     const curLoss = scanLossAverage(latestScan);
     const prevLoss = prevEntry ? scanLossAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_loss_pct) : null);
-    const lossTone = curLoss === null ? "" : curLoss >= 5 ? "is-bad" : curLoss > 0 ? "is-warn" : "";
     let lossDeltaText = "First scan";
     let lossDeltaClass = "";
     if (curLoss !== null && prevLoss !== null) {
@@ -631,7 +653,7 @@
         lossDeltaText = "No change";
       }
     }
-    renderMetricValueAndDelta("summary-packet-loss", "summary-loss-delta", curLoss === null ? "—" : `${formatNumber(curLoss)}%`, lossTone, lossDeltaText, lossDeltaClass);
+    renderMetricValueAndDelta("summary-packet-loss", "summary-loss-delta", curLoss === null ? "—" : `${formatNumber(curLoss)}%`, "", lossDeltaText, lossDeltaClass);
   }
 
   function scoreValue() {
@@ -786,6 +808,19 @@
     requestAnimationFrame(tick);
   }
 
+  function buildReadinessBadge(label, tone) {
+    const badge = document.createElement("span");
+    badge.className = "readiness-badge";
+    badge.dataset.tone = tone || "neutral";
+    const dot = document.createElement("span");
+    dot.className = "readiness-badge-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.textContent = label;
+    badge.append(dot, text);
+    return badge;
+  }
+
   function renderReadiness() {
     const list = document.getElementById("readiness-list");
     const countNode = document.getElementById("readiness-summary-count");
@@ -809,9 +844,7 @@
         reason.className = "readiness-reason";
         reason.textContent = `Needs under ${item.latencyLimit} ms and ≤${item.lossLimit}% loss.`;
         copy.append(name, reason);
-        const pill = document.createElement("span");
-        setPill(pill, "Not checked", "neutral");
-        row.append(copy, pill);
+        row.append(copy, buildReadinessBadge("Not checked", "neutral"));
         list.append(row);
       });
       return;
@@ -838,7 +871,7 @@
     }).sort((a, b) => a.rank - b.rank || a.idx - b.idx);
 
     const readyCount = entries.filter((item) => item.status === "Ready").length;
-    if (countNode) countNode.textContent = `${readyCount} of 4 ready`;
+    if (countNode) countNode.textContent = `${readyCount} of ${entries.length} ready`;
 
     list.replaceChildren();
     entries.forEach((item) => {
@@ -853,9 +886,7 @@
       reason.className = "readiness-reason";
       reason.textContent = item.reason;
       copy.append(name, reason);
-      const pill = document.createElement("span");
-      setPill(pill, item.status, statusStyle(item.status).tone);
-      row.append(copy, pill);
+      row.append(copy, buildReadinessBadge(item.status, statusStyle(item.status).tone));
       list.append(row);
     });
 
@@ -865,14 +896,15 @@
         const latencyFails = failing.filter((item) => item.cause === "latency").length;
         const lossFails = failing.filter((item) => item.cause === "loss").length;
         const offlineFails = failing.filter((item) => item.cause === "offline").length;
+        const total = entries.length;
         if (latencyFails >= 2) {
-          rootCauseNode.textContent = `Slow replies are behind ${latencyFails} of these ${failing.length === 4 ? 4 : failing.length}.`;
+          rootCauseNode.textContent = `Slow replies affect ${latencyFails} of ${total} activities.`;
           rootCauseNode.hidden = false;
         } else if (lossFails >= 2) {
-          rootCauseNode.textContent = `Packet loss is behind ${lossFails} of these ${failing.length}.`;
+          rootCauseNode.textContent = `Packet loss affects ${lossFails} of ${total} activities.`;
           rootCauseNode.hidden = false;
         } else if (offlineFails >= 2) {
-          rootCauseNode.textContent = `No reachable device replies are blocking ${offlineFails} of these ${failing.length}.`;
+          rootCauseNode.textContent = `Unreachable devices block ${offlineFails} of ${total} activities.`;
           rootCauseNode.hidden = false;
         } else {
           rootCauseNode.hidden = true;
@@ -889,9 +921,9 @@
     const source = axes && typeof axes === "object" ? axes : {};
     const values = AXES.map((axis) => latestScan ? number(source[axis.key]) : null);
     const hasScores = Boolean(latestScan && values.every((value) => value !== null));
-    const cx = 160;
-    const cy = 92;
-    const radius = 52;
+    const cx = 180;
+    const cy = 110;
+    const radius = 74;
     const angle = (index) => -Math.PI / 2 + index * Math.PI * 2 / AXES.length;
     const point = (index, value) => ({
       x: cx + Math.cos(angle(index)) * radius * clamp(value, 0, 100) / 100,
@@ -908,11 +940,11 @@
       return `<line x1="${cx}" y1="${cy}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="var(--hairline)"></line>`;
     }).join("");
     const labelCoords = [
-      { x: 160, y: 24, anchor: "middle" },
-      { x: 222, y: 74, anchor: "start" },
-      { x: 200, y: 158, anchor: "start" },
-      { x: 120, y: 158, anchor: "end" },
-      { x: 98, y: 74, anchor: "end" },
+      { x: 180, y: 18, anchor: "middle" },
+      { x: 260, y: 82, anchor: "start" },
+      { x: 232, y: 184, anchor: "start" },
+      { x: 128, y: 184, anchor: "end" },
+      { x: 100, y: 82, anchor: "end" },
     ];
     const axisLabels = AXES.map((axis, index) => {
       const pos = labelCoords[index];
@@ -928,20 +960,19 @@
       const labelText = clampedVal === null ? axis.label : `${axis.label} ${clampedVal}%`;
       const fill = hasScores ? "var(--text-secondary)" : "var(--text-muted)";
       const vertexPt = hasScores ? point(index, val) : point(index, 100);
-      const band = clampedVal === null ? { ringColor: "var(--primary)" } : scoreBand(clampedVal);
       const dotMarkup = hasScores
-        ? `<circle class="radar-vertex-dot" cx="${vertexPt.x.toFixed(1)}" cy="${vertexPt.y.toFixed(1)}" r="3.5" fill="${band.ringColor}" stroke="var(--card)" stroke-width="1.5"></circle>`
+        ? `<circle class="radar-vertex-dot" cx="${vertexPt.x.toFixed(1)}" cy="${vertexPt.y.toFixed(1)}" r="3.25" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"></circle>`
         : "";
       return `<g class="radar-vertex-hit" tabindex="0" data-tooltip="${escapeHtml(tip)}"><circle cx="${vertexPt.x.toFixed(1)}" cy="${vertexPt.y.toFixed(1)}" r="16" fill="transparent"></circle>${dotMarkup}<text x="${pos.x}" y="${pos.y}" fill="${fill}" font-size="11" font-weight="500" text-anchor="${pos.anchor}">${escapeHtml(labelText)}</text></g>`;
     }).join("");
     let scorePolygon = "";
     if (hasScores) {
       const vertices = values.map((value, index) => point(index, value));
-      scorePolygon = `<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"></polygon>`;
+      scorePolygon = `<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="1.75" stroke-linejoin="round"></polygon>`;
     }
     if (target) {
       target.classList.toggle("is-empty", !hasScores);
-      target.innerHTML = `<svg viewBox="0 0 320 176" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${scorePolygon}${axisLabels}</svg>`;
+      target.innerHTML = `<svg viewBox="0 0 360 208" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${scorePolygon}${axisLabels}</svg>`;
       target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
     }
 
@@ -1195,12 +1226,15 @@
   function renderInsights() {
     const list = document.getElementById("insights-list");
     const emptyState = document.getElementById("insights-empty-state");
-    const statePill = document.getElementById("insights-state");
+    const stateLabel = document.getElementById("insights-state");
     const hasScan = Boolean(latestScan);
     emptyState.hidden = hasScan;
     list.hidden = !hasScan;
     if (!hasScan) {
-      setPill(statePill, "Waiting for scan", "neutral");
+      if (stateLabel) {
+        stateLabel.textContent = "";
+        stateLabel.hidden = true;
+      }
       return;
     }
     list.replaceChildren();
@@ -1226,16 +1260,10 @@
       row.append(glyph, copy);
       list.append(row);
     });
-    setPill(statePill, `${messages.length} ${messages.length === 1 ? "finding" : "findings"}`, "neutral");
-  }
-
-  function renderActions() {
-    const container = document.getElementById("recommended-actions");
-    if (!container) return;
-    const emptyState = document.getElementById("actions-empty-state");
-    const hasScan = Boolean(latestScan);
-    if (emptyState) emptyState.hidden = hasScan;
-    container.hidden = !hasScan;
+    if (stateLabel) {
+      stateLabel.textContent = `${messages.length} ${messages.length === 1 ? "finding" : "findings"}`;
+      stateLabel.hidden = false;
+    }
   }
 
   function getFocusableElements(container) {
@@ -1395,6 +1423,7 @@
     });
     const mainContent = document.getElementById("main-content");
     if (mainContent) mainContent.scrollTop = 0;
+    updateAlert();
     if (name === "dashboard") requestAnimationFrame(() => renderTrend());
     if (name === "devices") requestAnimationFrame(refreshDeviceTruncationTooltips);
     if (name === "ping-test") requestAnimationFrame(() => renderLiveChart());
@@ -1594,28 +1623,42 @@
       cells[6].querySelector(".device-role-cell").textContent = String(device.device_role || "Local Device");
 
       const range = cells[7].querySelector(".latency-range");
+      const fill = cells[7].querySelector(".latency-range-fill");
       const marker = cells[7].querySelector(".latency-range-marker");
       const rangeLabel = cells[7].querySelector(".latency-range-label");
       if (average === null) {
         range.classList.add("is-unreachable");
+        if (fill) {
+          fill.style.width = "0%";
+          fill.dataset.tone = "neutral";
+        }
         marker.hidden = true;
         rangeLabel.textContent = "—";
         range.setAttribute("aria-label", "No latency measurement available");
       } else {
+        const latTone = average >= 100 ? "bad" : average >= 50 ? "warn" : "ok";
+        const pct = clamp(average / 200 * 100, 3, 97);
         range.classList.remove("is-unreachable");
+        if (fill) {
+          fill.style.width = `${pct}%`;
+          fill.dataset.tone = latTone;
+        }
         marker.hidden = false;
-        marker.style.left = `${clamp(average / 200 * 100, 3, 97)}%`;
-        rangeLabel.textContent = maximum !== null && maximum !== average
-          ? `${formatNumber(average)} / ${formatNumber(maximum)} ms`
-          : `${formatNumber(average)} ms`;
-        range.setAttribute("aria-label", `Average latency ${formatNumber(average)} milliseconds; maximum ${formatNumber(maximum)} milliseconds`);
+        marker.dataset.tone = latTone;
+        marker.style.left = `${pct}%`;
+        const avgRounded = Math.round(average);
+        const maxRounded = maximum !== null ? Math.round(maximum) : null;
+        rangeLabel.textContent = maxRounded !== null && maxRounded !== avgRounded
+          ? `${avgRounded} / ${maxRounded} ms`
+          : `${avgRounded} ms`;
+        range.setAttribute("aria-label", `Average latency ${avgRounded} milliseconds; maximum ${maxRounded ?? avgRounded} milliseconds`);
       }
 
       cells[8].textContent = loss === null ? "—" : `${formatNumber(loss)}%`;
 
       row.setAttribute(
         "aria-label",
-        `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "unknown IP"}, ${status}. Click or press Enter to inspect.`,
+        `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "no IP address"}, ${status}. Click or press Enter to inspect.`,
       );
       row.addEventListener("click", () => {
         if (window.getSelection && window.getSelection().toString().trim()) return;
@@ -1736,7 +1779,7 @@
       metrics.className = "inspector-history-metrics";
       metrics.textContent = avg === null
         ? `Timeout${loss !== null ? ` · ${formatNumber(loss)}%` : ""}`
-        : `${formatNumber(avg)} ms${max !== null ? ` / max ${formatNumber(max)}` : ""}${loss ? ` · ${formatNumber(loss)}%` : ""}`;
+        : `${Math.round(avg)} ms${max !== null ? ` / max ${Math.round(max)} ms` : ""}${loss ? ` · ${formatNumber(loss)}%` : ""}`;
       row.append(time, metrics);
       container.append(row);
     });
@@ -1836,8 +1879,8 @@
         ["Vendor", vendorDisplay, false],
         ["Type", typeNames[type] || "Local device", false],
         ["Role", device.device_role || "Local Device", false],
-        ["Avg latency", average === null ? "—" : `${formatNumber(average)} ms`, false],
-        ["Max latency", maximum === null ? "—" : `${formatNumber(maximum)} ms`, false],
+        ["Avg latency", formatMs(average), false],
+        ["Max latency", formatMs(maximum), false],
         ["Packet loss", loss === null ? "—" : `${formatNumber(loss)}%`, false],
         ["Discovery", device.is_new ? "New this scan" : "Known device", false],
       ].forEach(([label, val, mono]) => {
@@ -1910,7 +1953,6 @@
       populateDeviceSelect("security-device", "Choose a device");
       renderSecurity();
       renderInsights();
-      renderActions();
       renderReports();
       status.textContent = updatedNickname ? "Saved." : "Nickname cleared.";
     } catch (error) {
@@ -1984,7 +2026,6 @@
       populateDeviceSelect("security-device", "Choose a device");
       renderSecurity();
       renderInsights();
-      renderActions();
       renderReports();
       const restoredRow = Array.from(document.querySelectorAll("#device-rows tr[data-mac]"))
         .find((row) => String(row.dataset.mac || "").toUpperCase() === canonicalMac);
@@ -2125,8 +2166,8 @@
       }
       parts.push(`${newCount} new ${pluralize(newCount, "device")}`);
       if (currentLat !== null && prevLat !== null) {
-        const latDelta = currentLat - prevLat;
-        parts.push(`${latDelta > 0 ? "+" : ""}${formatNumber(latDelta)} ms avg latency`);
+        const latDelta = Math.round(currentLat) - Math.round(prevLat);
+        parts.push(`${latDelta > 0 ? "+" : ""}${latDelta} ms avg latency`);
       }
       comparisonText = parts.join(" · ");
     } else if (scan === latestScan && latestScanComparison && latestScanComparison.summary_text) {
@@ -2217,6 +2258,7 @@
     if (countNode) {
       countNode.textContent = `${entries.length} ${pluralize(entries.length, "scan")}`;
     }
+    const primarySubnet = String((entries[0] && (entries[0].subnet || entries[0].network)) || "").trim();
     list.replaceChildren();
     entries.forEach((entry) => {
       const entryKey = scanKeyOf(entry);
@@ -2230,34 +2272,124 @@
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", String(isActive));
 
-      const copy = document.createElement("div");
-      copy.className = "history-row-copy";
+      const topRow = document.createElement("div");
+      topRow.className = "history-row-top";
       const timestamp = document.createElement("strong");
-      timestamp.textContent = formatDate(entry.timestamp || entry.started_at);
-      const entryDevices = Array.isArray(entry.devices) ? entry.devices : [];
-      const meta = document.createElement("span");
-      const subnetText = entry.subnet || entry.network || "Local network";
-      meta.textContent = `${subnetText} · ${entryDevices.length} ${pluralize(entryDevices.length, "device")}`;
-      copy.append(timestamp, meta);
+      timestamp.className = "history-row-time";
+      timestamp.textContent = formatCompactDate(entry.timestamp || entry.started_at);
 
-      const metrics = document.createElement("div");
-      metrics.className = "history-row-metrics";
       const rawScore = number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null);
+      const band = scoreBand(rawScore, entry === latestScan ? latestRadarAxes : null);
       const scoreSpan = document.createElement("span");
       scoreSpan.className = "history-score";
-      scoreSpan.textContent = rawScore === null ? "— / 100" : `${Math.round(clamp(rawScore, 0, 100))} / 100`;
-      const avgLatency = scanLatencyAverage(entry);
-      const latencySpan = document.createElement("span");
-      latencySpan.className = "history-latency";
-      latencySpan.textContent = avgLatency === null ? "— ms" : `${formatNumber(avgLatency)} ms`;
-      metrics.append(scoreSpan, latencySpan);
+      const scoreDot = document.createElement("span");
+      scoreDot.className = "history-score-dot";
+      scoreDot.dataset.tone = band.tone;
+      scoreDot.setAttribute("aria-hidden", "true");
+      scoreSpan.append(
+        scoreDot,
+        document.createTextNode(rawScore === null ? "— / 100" : `${Math.round(clamp(rawScore, 0, 100))} / 100`),
+      );
+      topRow.append(timestamp, scoreSpan);
 
-      btn.append(copy, metrics);
+      const entryDevices = Array.isArray(entry.devices) ? entry.devices : [];
+      const avgLatency = scanLatencyAverage(entry);
+      const latencyText = avgLatency === null ? "— ms" : `${Math.round(avgLatency)} ms`;
+      const entrySubnet = String(entry.subnet || entry.network || "").trim();
+      const subParts = [`${entryDevices.length} ${pluralize(entryDevices.length, "device")}`, latencyText];
+      if (entrySubnet && primarySubnet && entrySubnet !== primarySubnet) {
+        subParts.push(entrySubnet);
+      }
+      const subRow = document.createElement("span");
+      subRow.className = "history-row-sub";
+      subRow.textContent = subParts.join(" · ");
+
+      btn.append(topRow, subRow);
       btn.addEventListener("click", () => {
         if (entryKey) selectReportScan(entryKey);
       });
       li.append(btn);
       list.append(li);
+    });
+  }
+
+  function renderReportDevicesSummary(scanDevices) {
+    const tbody = document.getElementById("report-devices-rows");
+    const meta = document.getElementById("report-devices-meta");
+    if (!tbody) return;
+    const list = Array.isArray(scanDevices) ? scanDevices.slice() : [];
+    const priorityOf = (dev) => {
+      const status = String(dev && dev.status || "").toLowerCase();
+      if (status === "unreachable") return 0;
+      if (status === "slow") return 1;
+      const role = String(dev && dev.device_role || "").toLowerCase();
+      if (role === "main router" || (dev && dev.device_type === "router")) return 2;
+      return 3;
+    };
+    list.sort((a, b) => {
+      const pDiff = priorityOf(a) - priorityOf(b);
+      if (pDiff !== 0) return pDiff;
+      const aLat = number(a && (a.avg_latency_ms ?? a.avg_latency ?? a.latency_ms)) ?? -1;
+      const bLat = number(b && (b.avg_latency_ms ?? b.avg_latency ?? b.latency_ms)) ?? -1;
+      return bLat - aLat;
+    });
+
+    const visible = list.slice(0, 6);
+    if (meta) {
+      meta.textContent = list.length > visible.length ? `Showing ${visible.length} of ${list.length}` : "";
+    }
+    tbody.replaceChildren();
+    if (!visible.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 5;
+      cell.textContent = "No devices recorded in this scan.";
+      row.append(cell);
+      tbody.append(row);
+      return;
+    }
+
+    visible.forEach((dev) => {
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.className = "report-dev-name";
+      const displayName = resolveDeviceName(dev);
+      nameCell.textContent = displayName;
+      if (dev && dev.ip_address && dev.ip_address !== displayName) {
+        nameCell.dataset.tooltip = String(dev.ip_address);
+      }
+
+      const avgVal = number(dev && (dev.avg_latency_ms ?? dev.avg_latency ?? dev.latency_ms));
+      const maxVal = number(dev && (dev.max_latency_ms ?? dev.max_latency)) ?? avgVal;
+      const lossVal = number(dev && (dev.packet_loss_pct ?? dev.packet_loss));
+
+      const avgCell = document.createElement("td");
+      avgCell.className = "num";
+      avgCell.textContent = avgVal === null ? "—" : `${Math.round(avgVal)} ms`;
+
+      const maxCell = document.createElement("td");
+      maxCell.className = "num";
+      maxCell.textContent = maxVal === null ? "—" : `${Math.round(maxVal)} ms`;
+
+      const lossCell = document.createElement("td");
+      lossCell.className = "num";
+      lossCell.textContent = lossVal === null ? "—" : `${formatNumber(lossVal)}%`;
+
+      const statusText = String(dev && dev.status || "Healthy");
+      const statusTone = statusStyle(statusText).tone;
+      const statusCell = document.createElement("td");
+      statusCell.className = "status-col";
+      const statusWrap = document.createElement("span");
+      statusWrap.className = "report-dev-status";
+      statusWrap.dataset.tone = statusTone;
+      const dot = document.createElement("span");
+      dot.className = "report-dev-status-dot";
+      dot.setAttribute("aria-hidden", "true");
+      statusWrap.append(dot, document.createTextNode(statusText));
+      statusCell.append(statusWrap);
+
+      row.append(nameCell, avgCell, maxCell, lossCell, statusCell);
+      tbody.append(row);
     });
   }
 
@@ -2272,19 +2404,22 @@
     const isLatest = !latestScan || scanKeyOf(scan) === scanKeyOf(latestScan);
     const stampText = formatDate(scan.timestamp || scan.started_at);
     setText("report-preview-caption", `${isLatest ? "From latest scan" : "From historical scan"} · ${stampText}`);
-    setText("report-state", isLatest ? "Latest scan" : "Historical scan");
 
     const rawScore = number(plan.health && plan.health.score)
       ?? number(scan.health_score)
       ?? (isLatest ? scoreValue() : null);
     const ring = document.getElementById("report-ring-progress");
+    const labelNode = document.getElementById("report-health-label");
     const ringCirc = 251.33;
     if (rawScore === null) {
       setText("report-health", "—");
-      setText("report-health-label", "/ 100");
+      if (labelNode) {
+        labelNode.textContent = "Not scanned";
+        labelNode.dataset.tone = "neutral";
+      }
       if (ring) {
         ring.style.strokeDashoffset = String(ringCirc);
-        ring.style.stroke = "var(--primary)";
+        ring.style.stroke = "var(--track)";
       }
     } else {
       const clamped = Math.round(clamp(rawScore, 0, 100));
@@ -2297,7 +2432,10 @@
           ? "var(--warn-solid)"
           : "var(--bad-solid)";
       setText("report-health", String(clamped));
-      setText("report-health-label", `/ 100 · ${reportLabel}`);
+      if (labelNode) {
+        labelNode.textContent = reportLabel;
+        labelNode.dataset.tone = reportTone;
+      }
       if (ring) {
         ring.style.strokeDashoffset = (ringCirc * (1 - clamped / 100)).toFixed(2);
         ring.style.stroke = ringColor;
@@ -2309,7 +2447,7 @@
     const avgLoss = number(stats.average_packet_loss) ?? scanLossAverage(scan);
     const riskCount = number(stats.risk_count) ?? countRiskyDevices(scanDevices);
     setText("report-device-count", String(deviceCount));
-    setText("report-avg-latency", avgLat === null ? "—" : `${formatNumber(avgLat)} ms`);
+    setText("report-avg-latency", avgLat === null ? "—" : `${Math.round(avgLat)} ms`);
     setText("report-avg-loss", avgLoss === null ? "—" : `${formatNumber(avgLoss)}%`);
     setText("report-risk-count", String(riskCount));
 
@@ -2335,6 +2473,8 @@
         topActionsList.append(clearItem);
       }
     }
+
+    renderReportDevicesSummary(scanDevices);
 
     const routerDev = scanDevices.find((d) => d && (d.device_role === "Main Router" || d.device_type === "router"));
     setText("report-local-ip", (info && info.ip_address) || (networkInfo && networkInfo.ip_address) || "Not available");
@@ -2418,9 +2558,13 @@
 
   function securitySeverityMeta(severity) {
     const normalized = String(severity || "Info").toLowerCase();
-    if (normalized === "high") return { key: "high", label: "High", dotClass: "sev-dot-high", glyph: "● High" };
-    if (normalized === "medium") return { key: "medium", label: "Medium", dotClass: "sev-dot-medium", glyph: "▲ Medium" };
-    return { key: "info", label: "Info", dotClass: "sev-dot-info", glyph: "● Info" };
+    if (normalized === "high") {
+      return { key: "high", label: "High", riskLabel: "High risk", dotClass: "sev-dot-high", rowDotClass: "is-high" };
+    }
+    if (normalized === "medium") {
+      return { key: "medium", label: "Medium", riskLabel: "Medium risk", dotClass: "sev-dot-medium", rowDotClass: "is-medium" };
+    }
+    return { key: "info", label: "Info", riskLabel: "Info", dotClass: "sev-dot-info", rowDotClass: "is-info" };
   }
 
   function splitFixSteps(text) {
@@ -2477,10 +2621,7 @@
           context: `${portResult.name} · ${portResult.ip}`,
           meaning: meta.meaning,
           fixSummary: meta.fix,
-          steps: [
-            ...splitFixSteps(meta.fix),
-            "After updating settings, click Re-check port below to verify it is closed.",
-          ],
+          steps: splitFixSteps(meta.fix),
           expected: expectedFindings.has(dedupeKey),
         });
       });
@@ -2516,62 +2657,6 @@
     return findings;
   }
 
-  function renderSecurityPriorityCards(activeFindings) {
-    const container = document.getElementById("security-priority-list");
-    const countNode = document.getElementById("security-priority-state");
-    if (!container) return;
-    const top = activeFindings.slice(0, 3);
-    if (countNode) {
-      countNode.textContent = `${top.length} ${pluralize(top.length, "action")}`;
-    }
-    container.replaceChildren();
-    if (!top.length) {
-      const clearCard = document.createElement("div");
-      clearCard.className = "security-priority-clear";
-      clearCard.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No immediate priority actions needed based on active findings.</span>`;
-      container.append(clearCard);
-      return;
-    }
-
-    top.forEach((finding, index) => {
-      const meta = securitySeverityMeta(finding.severity);
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = `security-priority-card-item${selectedSecurityFindingKey === finding.key ? " is-selected" : ""}`;
-
-      const topBar = document.createElement("div");
-      topBar.className = "security-priority-card-top";
-      const num = document.createElement("span");
-      num.className = "security-priority-num";
-      num.textContent = String(index + 1);
-      const sev = document.createElement("span");
-      sev.className = "sev-indicator";
-      const dot = document.createElement("span");
-      dot.className = `sev-dot ${meta.dotClass}`;
-      dot.setAttribute("aria-hidden", "true");
-      sev.append(dot, document.createTextNode(meta.label));
-      topBar.append(num, sev);
-
-      const title = document.createElement("strong");
-      title.textContent = finding.problem;
-      const fix = document.createElement("p");
-      fix.textContent = finding.fixSummary;
-      card.append(topBar, title, fix);
-
-      card.addEventListener("click", () => {
-        const groupKey = meta.key;
-        securityGroupCollapsed[groupKey] = false;
-        selectedSecurityFindingKey = finding.key;
-        renderSecurity();
-        const row = document.querySelector(`.severity-finding-row[data-finding-key="${CSS.escape(finding.key)}"]`);
-        if (row && typeof row.scrollIntoView === "function") {
-          row.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
-      });
-      container.append(card);
-    });
-  }
-
   function renderSecurityNewDevices() {
     const section = document.getElementById("security-new-devices");
     const list = document.getElementById("security-new-devices-list");
@@ -2580,7 +2665,7 @@
     const newDevices = devices.filter((device) => device.is_new);
     section.hidden = newDevices.length === 0;
     if (!newDevices.length) return;
-    setText("new-device-heading", `New / Unfamiliar Devices (${newDevices.length})`);
+    setText("new-device-heading", `New devices · ${newDevices.length}`);
     const untrustedCount = newDevices.filter((d) => !trustedDevices.has(deviceKey(d))).length;
     if (newPill) {
       newPill.textContent = untrustedCount ? `${untrustedCount} unverified` : "All trusted";
@@ -2682,14 +2767,12 @@
     setText("high-risk-count", String(highCount));
     setText("medium-risk-count", String(medCount));
     setText("info-risk-count", String(infoCount));
-    setText("security-devices-checked", `${devices.length} ${pluralize(devices.length, "device")} checked`);
-    if (pendingPortScan) {
-      setText("security-state", `Checking ${pendingPortScan}…`);
-    } else if (highCount || medCount) {
-      setText("security-state", "Review findings");
-    } else {
-      setText("security-state", "All clear");
-    }
+    setText(
+      "security-devices-checked",
+      pendingPortScan
+        ? `Checking ${pendingPortScan}…`
+        : `${devices.length} ${pluralize(devices.length, "device")} checked`,
+    );
     document.querySelectorAll("[data-security-filter]").forEach((btn) => {
       const active = (btn.dataset.securityFilter || "all") === securitySeverityFilter;
       btn.classList.toggle("is-active", active);
@@ -2697,43 +2780,9 @@
     });
   }
 
-  function renderSecurityFindingGroup(groupKey, label, items, dotClass) {
-    const box = document.createElement("section");
-    box.className = "severity-group";
-    const isCollapsed = Boolean(securityGroupCollapsed[groupKey]);
-
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "severity-group-toggle";
-    toggle.setAttribute("aria-expanded", String(!isCollapsed));
-    const titleWrap = document.createElement("span");
-    titleWrap.className = "severity-group-title";
-    const chev = document.createElement("span");
-    chev.className = "sev-chevron";
-    chev.setAttribute("aria-hidden", "true");
-    chev.innerHTML = icon("chevron-right");
-    const dot = document.createElement("span");
-    dot.className = `sev-dot ${dotClass}`;
-    dot.setAttribute("aria-hidden", "true");
-    const lbl = document.createElement("span");
-    lbl.textContent = label;
-    titleWrap.append(chev, dot, lbl);
-    const count = document.createElement("span");
-    count.className = "card-count";
-    count.textContent = String(items.length);
-    toggle.append(titleWrap, count);
-
+  function renderSecurityFindingRows(items, useNeutralDots = false) {
     const list = document.createElement("div");
     list.className = "severity-finding-list";
-    list.hidden = isCollapsed;
-
-    toggle.addEventListener("click", () => {
-      const nextCollapsed = !Boolean(securityGroupCollapsed[groupKey]);
-      securityGroupCollapsed[groupKey] = nextCollapsed;
-      toggle.setAttribute("aria-expanded", String(!nextCollapsed));
-      list.hidden = nextCollapsed;
-    });
-
     items.forEach((finding) => {
       const sevMeta = securitySeverityMeta(finding.severity);
       const row = document.createElement("button");
@@ -2741,31 +2790,80 @@
       row.dataset.findingKey = finding.key;
       row.className = `severity-finding-row${selectedSecurityFindingKey === finding.key ? " is-selected" : ""}${finding.expected ? " is-expected" : ""}`;
 
+      const rowDot = document.createElement("span");
+      rowDot.className = `finding-row-dot ${useNeutralDots ? "is-neutral" : sevMeta.rowDotClass}`;
+      rowDot.setAttribute("aria-hidden", "true");
+
       const problem = document.createElement("div");
       problem.className = "severity-finding-problem";
       const title = document.createElement("strong");
       title.textContent = finding.problem;
       const ctx = document.createElement("span");
-      ctx.textContent = finding.expected ? `${finding.context} · Marked expected` : finding.context;
+      ctx.textContent = finding.context;
       problem.append(title, ctx);
 
-      const indicator = document.createElement("span");
-      indicator.className = "sev-indicator";
-      const rowDot = document.createElement("span");
-      rowDot.className = `sev-dot ${sevMeta.dotClass}`;
-      rowDot.setAttribute("aria-hidden", "true");
-      indicator.append(rowDot, document.createTextNode(sevMeta.label));
+      const chevron = document.createElement("span");
+      chevron.className = "finding-row-chevron";
+      chevron.setAttribute("aria-hidden", "true");
+      chevron.innerHTML = icon("chevron-right");
 
-      row.append(problem, indicator);
+      row.append(rowDot, problem, chevron);
       row.addEventListener("click", () => {
         selectedSecurityFindingKey = finding.key;
         renderSecurity();
       });
       list.append(row);
     });
+    return list;
+  }
 
-    box.append(toggle, list);
-    return box;
+  function renderSecurityFindingGroup(groupKey, label, items, isDisclosure = false) {
+    if (isDisclosure) {
+      const box = document.createElement("section");
+      box.className = "severity-group severity-group-disclosure";
+      const isCollapsed = Boolean(securityGroupCollapsed[groupKey]);
+
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "severity-group-toggle";
+      toggle.setAttribute("aria-expanded", String(!isCollapsed));
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "severity-group-title";
+      const chev = document.createElement("span");
+      chev.className = "sev-chevron";
+      chev.setAttribute("aria-hidden", "true");
+      chev.innerHTML = icon("chevron-right");
+      const lbl = document.createElement("span");
+      lbl.textContent = `${label} (${items.length})`;
+      titleWrap.append(chev, lbl);
+      toggle.append(titleWrap);
+
+      const list = renderSecurityFindingRows(items, groupKey === "expected");
+      list.hidden = isCollapsed;
+
+      toggle.addEventListener("click", () => {
+        const nextCollapsed = !Boolean(securityGroupCollapsed[groupKey]);
+        securityGroupCollapsed[groupKey] = nextCollapsed;
+        toggle.setAttribute("aria-expanded", String(!nextCollapsed));
+        list.hidden = nextCollapsed;
+      });
+
+      box.append(toggle, list);
+      return box;
+    }
+
+    const section = document.createElement("section");
+    section.className = "security-section";
+    const heading = document.createElement("h4");
+    heading.className = "security-section-label";
+    heading.textContent = `${label} · ${items.length}`;
+
+    const card = document.createElement("div");
+    card.className = "severity-group";
+    card.append(renderSecurityFindingRows(items, false));
+
+    section.append(heading, card);
+    return section;
   }
 
   function renderSecurityDetailPanel(allFindings) {
@@ -2791,7 +2889,7 @@
       const dot = document.createElement("span");
       dot.className = `sev-dot ${sevMeta.dotClass}`;
       dot.setAttribute("aria-hidden", "true");
-      sevBadge.append(dot, document.createTextNode(`${sevMeta.label}${finding.expected ? " · Expected" : ""}`));
+      sevBadge.append(dot, document.createTextNode(`${sevMeta.riskLabel}${finding.expected ? " · Expected" : ""}`));
     }
     setText("security-detail-title", finding.problem);
     setText("security-detail-meta", finding.port ? `${finding.context} · Port ${finding.port}` : finding.context);
@@ -2809,7 +2907,7 @@
 
     const expectedBtn = document.getElementById("security-detail-expected-btn");
     if (expectedBtn) {
-      expectedBtn.textContent = finding.expected ? "Unmark expected" : "Mark as expected";
+      expectedBtn.textContent = finding.expected ? "Restore finding" : "Mark as expected";
       expectedBtn.disabled = false;
     }
     const recheckBtn = document.getElementById("security-detail-recheck-btn");
@@ -2845,7 +2943,6 @@
     const expectedList = allFindings.filter((item) => item.expected);
 
     renderSecuritySummaryStrip(activeFindings);
-    renderSecurityPriorityCards(activeFindings);
     renderSecurityNewDevices();
 
     if (selectedSecurityFindingKey && !allFindings.some((item) => item.key === selectedSecurityFindingKey)) {
@@ -2861,9 +2958,9 @@
     const infoItems = activeFindings.filter((f) => f.severity === "Info");
 
     const groups = [
-      { key: "high", label: "High", dotClass: "sev-dot-high", items: highItems },
-      { key: "medium", label: "Medium", dotClass: "sev-dot-medium", items: mediumItems },
-      { key: "info", label: "Info", dotClass: "sev-dot-info", items: infoItems },
+      { key: "high", label: "High", items: highItems },
+      { key: "medium", label: "Medium", items: mediumItems },
+      { key: "info", label: "Info", items: infoItems },
     ].filter((group) => (
       group.items.length > 0
       && (securitySeverityFilter === "all" || securitySeverityFilter === group.key)
@@ -2877,12 +2974,12 @@
     } else {
       groups.forEach((group) => {
         groupsContainer.append(
-          renderSecurityFindingGroup(group.key, group.label, group.items, group.dotClass),
+          renderSecurityFindingGroup(group.key, group.label, group.items, false),
         );
       });
       if (expectedList.length && securitySeverityFilter === "all") {
         groupsContainer.append(
-          renderSecurityFindingGroup("expected", "Expected", expectedList, "sev-dot-neutral"),
+          renderSecurityFindingGroup("expected", "Expected", expectedList, true),
         );
       }
     }
@@ -2980,12 +3077,12 @@
 
   async function startPortScan(ip) {
     if (!ip) {
-      setPill(document.getElementById("security-state"), "Choose a device", "warn");
+      showHudToast("Choose a device to check", true);
       document.getElementById("security-device")?.focus();
       return;
     }
     pendingPortScan = ip;
-    setPill(document.getElementById("security-state"), "Checking", "info");
+    setText("security-devices-checked", `Checking ${ip}…`);
     try {
       const result = await getBridge().scan_device_ports(ip);
       if (!result || !["started", "already_running"].includes(result.status)) {
@@ -2994,7 +3091,7 @@
     } catch (error) {
       pendingPortScan = null;
       inspectorPendingPortIp = "";
-      setPill(document.getElementById("security-state"), "Check failed", "bad");
+      setText("security-devices-checked", `${devices.length} ${pluralize(devices.length, "device")} checked`);
       const activeInspected = inspectedDevice();
       if (activeInspected) renderDeviceInspector(activeInspected);
       showActionStatus(error.message, "bad");
@@ -3052,10 +3149,17 @@
     document.getElementById("scan-button").disabled = running;
     document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !running; });
     if (running) {
+      ["reports-empty-state", "reports-workspace", "security-empty-state", "security-workspace"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+      });
       setConnectionStatus("Scanning local network", "info");
       setText("scan-progress-label", "Getting ready…");
       document.getElementById("scan-progress-track").setAttribute("aria-valuenow", "0");
       document.getElementById("scan-progress-value").style.width = "0%";
+    } else {
+      renderReports();
+      renderSecurity();
     }
   }
 
@@ -3111,7 +3215,7 @@
       renderAll(payload.radar_axes || {});
     }
     const cancelled = Boolean(payload.cancelled);
-    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "neutral");
+    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
     const foundCount = `${devices.length} ${pluralize(devices.length, "device")} found`;
     setText("scan-progress-label", cancelled ? `Scan stopped · ${foundCount}` : foundCount);
   }
@@ -3360,9 +3464,9 @@
       const ipCell = document.createElement("td");
       ipCell.textContent = entry.ip;
       const avgCell = document.createElement("td");
-      avgCell.textContent = entry.avg === null ? "—" : `${formatNumber(entry.avg)} ms`;
+      avgCell.textContent = formatMs(entry.avg);
       const maxCell = document.createElement("td");
-      maxCell.textContent = entry.max === null ? "—" : `${formatNumber(entry.max)} ms`;
+      maxCell.textContent = formatMs(entry.max);
       const lossCell = document.createElement("td");
       lossCell.textContent = `${formatNumber(entry.loss)}%`;
       const statusCell = document.createElement("td");
@@ -3395,7 +3499,7 @@
     setPill(
       document.getElementById("live-watch-state"),
       running ? `Watching ${target} (${liveWatchInterval}s)` : "Not running",
-      running ? "info" : "neutral",
+      running ? "ok" : "neutral",
     );
   }
 
@@ -3415,14 +3519,14 @@
     const minVal = number(tick.min_latency_ms ?? tick.min_ms) ?? (valid.length ? Math.min(...valid) : null);
     const lossVal = number(tick.packet_loss_pct ?? tick.loss_pct);
 
-    setText("live-average", formatNumber(avgVal));
-    setText("live-maximum", formatNumber(maxVal));
-    setText("live-minimum", formatNumber(minVal));
+    setText("live-average", avgVal === null ? "—" : String(Math.round(avgVal)));
+    setText("live-maximum", maxVal === null ? "—" : String(Math.round(maxVal)));
+    setText("live-minimum", minVal === null ? "—" : String(Math.round(minVal)));
     setText("live-loss", formatNumber(lossVal));
 
     if (liveWatchRunning) {
       const intervalLabel = tick.interval_sec ? `${Math.round(Number(tick.interval_sec))}s` : `${liveWatchInterval}s`;
-      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"} (${intervalLabel})`, "info");
+      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"} (${intervalLabel})`, "ok");
     }
     updateLiveWatchAlert(tick);
     renderLiveChart();
@@ -3635,11 +3739,14 @@
 
   function updateAlert() {
     const alert = document.getElementById("network-alert");
+    if (!alert) return;
+    const activePage = document.querySelector("[data-page]:not([hidden])")?.dataset.page || "dashboard";
+    const showOnPage = activePage === "dashboard" || activePage === "ping-test";
     const latency = devices.map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms)).filter((v) => v !== null);
     const loss = devices.map((device) => number(device.packet_loss_pct ?? device.packet_loss)).filter((v) => v !== null);
     const maxLatency = latency.length ? Math.max(...latency) : 0;
     const maxLoss = loss.length ? Math.max(...loss) : 0;
-    if (!latestScan || (maxLatency < 80 && maxLoss < 5)) {
+    if (!showOnPage || !latestScan || (maxLatency < 80 && maxLoss < 5)) {
       alert.hidden = true;
       return;
     }
@@ -3649,7 +3756,7 @@
       setText("network-alert-message", `Some network checks did not get a response. Loss reached ${formatNumber(maxLoss)}%.`);
     } else {
       setText("network-alert-title", "Some devices are responding slowly");
-      setText("network-alert-message", `The slowest average response was ${formatNumber(maxLatency)} ms. Calls and games may lag.`);
+      setText("network-alert-message", `The slowest average response was ${Math.round(maxLatency)} ms. Calls and games may lag.`);
     }
   }
 
@@ -3693,9 +3800,19 @@
     renderRadar({});
     renderTrend();
     renderInsights();
-    renderActions();
     renderDevices();
     renderReports();
+    renderSecurity();
+    document.querySelectorAll("[data-page-target]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        navigateToPage(button.dataset.pageTarget);
+      });
+    });
+    document.querySelector("[data-dismiss-alert]")?.addEventListener("click", () => {
+      const alert = document.getElementById("network-alert");
+      if (alert) alert.hidden = true;
+    });
     document.getElementById("scan-button").addEventListener("click", startScan);
     document.addEventListener("click", (event) => {
       const triggerButton = event.target.closest && event.target.closest("[data-trigger-id]");
@@ -4000,7 +4117,7 @@
     window.addEventListener("blip:port-scan-error", (event) => {
       inspectorPendingPortIp = "";
       pendingPortScan = null;
-      setPill(document.getElementById("security-state"), "Check failed", "bad");
+      renderSecurity();
       const activeInspected = inspectedDevice();
       if (activeInspected) renderDeviceInspector(activeInspected);
       showActionStatus(event.detail && event.detail.message || "The device port check failed.");

@@ -251,7 +251,7 @@
                           role="img"
                           aria-label="Network health score ring"
                         >
-                          <circle cx="76" cy="76" r="62" fill="none" stroke="var(--track)" stroke-width="13"></circle>
+                          <circle cx="76" cy="76" r="62" fill="none" stroke="var(--track)" stroke-width="9"></circle>
                           <circle
                             id="health-ring-progress"
                             cx="76"
@@ -259,7 +259,7 @@
                             r="62"
                             fill="none"
                             stroke="var(--track)"
-                            stroke-width="13"
+                            stroke-width="9"
                             stroke-linecap="round"
                             stroke-dasharray="389.56"
                             stroke-dashoffset="389.56"
@@ -314,28 +314,28 @@
                           <span class="readiness-name">Video calls</span>
                           <span class="readiness-reason">Run a scan to test latency and loss thresholds.</span>
                         </div>
-                        <span class="status-pill status-neutral"><span class="status-dot-glyph" aria-hidden="true"></span><span>Not checked</span></span>
+                        <span class="readiness-badge" data-tone="neutral"><span class="readiness-badge-dot" aria-hidden="true"></span><span>Not checked</span></span>
                       </div>
                       <div class="readiness-row">
                         <div class="readiness-row-copy">
                           <span class="readiness-name">Online gaming</span>
                           <span class="readiness-reason">Run a scan to test latency and loss thresholds.</span>
                         </div>
-                        <span class="status-pill status-neutral"><span class="status-dot-glyph" aria-hidden="true"></span><span>Not checked</span></span>
+                        <span class="readiness-badge" data-tone="neutral"><span class="readiness-badge-dot" aria-hidden="true"></span><span>Not checked</span></span>
                       </div>
                       <div class="readiness-row">
                         <div class="readiness-row-copy">
                           <span class="readiness-name">HD streaming</span>
                           <span class="readiness-reason">Run a scan to test latency and loss thresholds.</span>
                         </div>
-                        <span class="status-pill status-neutral"><span class="status-dot-glyph" aria-hidden="true"></span><span>Not checked</span></span>
+                        <span class="readiness-badge" data-tone="neutral"><span class="readiness-badge-dot" aria-hidden="true"></span><span>Not checked</span></span>
                       </div>
                       <div class="readiness-row">
                         <div class="readiness-row-copy">
                           <span class="readiness-name">Web browsing</span>
                           <span class="readiness-reason">Run a scan to test latency and loss thresholds.</span>
                         </div>
-                        <span class="status-pill status-neutral"><span class="status-dot-glyph" aria-hidden="true"></span><span>Not checked</span></span>
+                        <span class="readiness-badge" data-tone="neutral"><span class="readiness-badge-dot" aria-hidden="true"></span><span>Not checked</span></span>
                       </div>
                     </div>
                     <p class="readiness-root-cause" id="readiness-root-cause" hidden></p>
@@ -343,16 +343,24 @@
 
                   <div class="card-skeleton score-skeleton" data-skeleton hidden aria-hidden="true">
                     <div class="skeleton-score-row">
-                      <div class="skeleton skeleton-ring"></div>
+                      <div class="skeleton skeleton-ring skeleton-ring-lg"></div>
                       <div class="skeleton-stack">
                         <div class="skeleton skeleton-line skeleton-line-short"></div>
+                        <div class="skeleton skeleton-chip"></div>
                         <div class="skeleton skeleton-line"></div>
                       </div>
                     </div>
-                    <div class="skeleton-three-col">
+                    <div class="skeleton-four-col">
                       <div class="skeleton skeleton-kpi"></div>
                       <div class="skeleton skeleton-kpi"></div>
                       <div class="skeleton skeleton-kpi"></div>
+                      <div class="skeleton skeleton-kpi"></div>
+                    </div>
+                    <div class="skeleton-readiness-list">
+                      <div class="skeleton-readiness-item"><div class="skeleton skeleton-line skeleton-line-short"></div><div class="skeleton skeleton-pill"></div></div>
+                      <div class="skeleton-readiness-item"><div class="skeleton skeleton-line skeleton-line-short"></div><div class="skeleton skeleton-pill"></div></div>
+                      <div class="skeleton-readiness-item"><div class="skeleton skeleton-line skeleton-line-short"></div><div class="skeleton skeleton-pill"></div></div>
+                      <div class="skeleton-readiness-item"><div class="skeleton skeleton-line skeleton-line-short"></div><div class="skeleton skeleton-pill"></div></div>
                     </div>
                   </div>
                 </section>
@@ -385,6 +393,13 @@
                   </div>
                   <div class="card-skeleton radar-skeleton" data-skeleton hidden aria-hidden="true">
                     <div class="skeleton skeleton-well"></div>
+                    <div class="skeleton-factors-group">
+                      <div class="skeleton-factor-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                      <div class="skeleton-factor-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                      <div class="skeleton-factor-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                      <div class="skeleton-factor-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                      <div class="skeleton-factor-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                    </div>
                   </div>
                 </section>
               </div>
@@ -415,13 +430,8 @@
                   <span><i class="legend-dot legend-benchmark"></i><span id="trend-comparison-label">Typical home network: 80</span></span>
                 </div>
                 <div class="card-skeleton trend-skeleton" data-skeleton hidden aria-hidden="true">
-                  <div class="skeleton-trend-split">
-                    <div class="skeleton skeleton-chart"></div>
-                    <div class="skeleton-stack">
-                      <div class="skeleton skeleton-tile-lg"></div>
-                      <div class="skeleton skeleton-tile-lg"></div>
-                    </div>
-                  </div>
+                  <div class="skeleton skeleton-chart"></div>
+                  <div class="skeleton skeleton-line skeleton-line-short"></div>
                 </div>
               </section>
 
@@ -431,10 +441,7 @@
                     <div>
                       <h3 id="insights-title">Insights</h3>
                     </div>
-                    <span class="status-pill status-neutral" id="insights-state">
-                      <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                      <span>Waiting for scan</span>
-                    </span>
+                    <span class="card-count" id="insights-state" hidden></span>
                   </div>
                   <div class="empty-state-stage insights-empty-stage" id="insights-empty-state">
                     <ul class="empty-placeholder-rows" aria-hidden="true">
@@ -561,10 +568,12 @@
                     </table>
                   </div>
                   <div class="card-skeleton devices-skeleton" data-skeleton hidden aria-hidden="true">
-                    <div class="skeleton skeleton-row-lg"></div>
-                    <div class="skeleton skeleton-row-lg"></div>
-                    <div class="skeleton skeleton-row-lg"></div>
-                    <div class="skeleton skeleton-row-lg"></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
+                    <div class="skeleton-device-row"><i class="skeleton sk-pill"></i><i class="skeleton sk-name"></i><i class="skeleton sk-ip"></i><i class="skeleton sk-mac"></i><i class="skeleton sk-vendor"></i><i class="skeleton sk-short"></i><i class="skeleton sk-short"></i><i class="skeleton sk-range"></i><i class="skeleton sk-loss"></i></div>
                   </div>
                 </div>
               </div>
@@ -657,9 +666,7 @@
                 <td class="col-latency">
                   <div class="latency-range" role="img" aria-label="Latency range: 42 milliseconds">
                     <span class="latency-range-track">
-                      <span class="latency-healthy-zone"></span>
-                      <span class="latency-slow-zone"></span>
-                      <span class="latency-bad-zone"></span>
+                      <span class="latency-range-fill"></span>
                       <span class="latency-range-marker"></span>
                     </span>
                     <span class="latency-range-label">42 ms</span>
@@ -774,6 +781,39 @@
           </section>
 
           <section class="page-section" id="page-reports" data-page="reports" aria-label="Reports" hidden>
+            <div class="reports-workspace reports-skeleton" id="reports-skeleton" data-skeleton hidden aria-hidden="true">
+              <aside class="card reports-history-pane">
+                <div class="skeleton skeleton-line skeleton-line-short"></div>
+                <div class="skeleton skeleton-well-sm"></div>
+                <div class="skeleton-grouped-list">
+                  <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                  <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                  <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                </div>
+              </aside>
+              <div class="reports-detail-pane">
+                <div class="card report-paper">
+                  <div class="skeleton skeleton-line skeleton-line-short"></div>
+                  <div class="skeleton-score-row">
+                    <div class="skeleton skeleton-ring"></div>
+                    <div class="skeleton-four-col" style="flex: 1 1 auto;">
+                      <div class="skeleton skeleton-kpi"></div>
+                      <div class="skeleton skeleton-kpi"></div>
+                      <div class="skeleton skeleton-kpi"></div>
+                      <div class="skeleton skeleton-kpi"></div>
+                    </div>
+                  </div>
+                  <div class="skeleton skeleton-line"></div>
+                  <div class="skeleton-grouped-list">
+                    <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div></div>
+                    <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div></div>
+                    <div class="skeleton-grouped-item"><div class="skeleton skeleton-line"></div></div>
+                    <div class="skeleton-grouped-item"><div class="skeleton skeleton-line skeleton-line-short"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="page-empty-state card" id="reports-empty-state">
               <span class="page-empty-icon" aria-hidden="true">
                 <svg class="icon"><use href="#icon-file-text"></use></svg>
@@ -820,19 +860,21 @@
                         <p class="report-paper-caption" id="report-preview-caption">From latest scan</p>
                       </div>
                     </div>
-                    <span class="report-paper-timestamp" id="report-state">Ready to export</span>
                   </header>
 
                   <div class="report-hero">
-                    <div class="report-hero-ring">
-                      <svg viewBox="0 0 100 100" width="84" height="84" aria-hidden="true">
-                        <circle class="report-ring-track" cx="50" cy="50" r="40"></circle>
-                        <circle class="report-ring-progress" id="report-ring-progress" cx="50" cy="50" r="40"></circle>
-                      </svg>
-                      <div class="report-hero-score">
-                        <strong id="report-health">—</strong>
-                        <span id="report-health-label">/ 100</span>
+                    <div class="report-hero-ring-col">
+                      <div class="report-hero-ring">
+                        <svg viewBox="0 0 100 100" width="96" height="96" aria-hidden="true">
+                          <circle class="report-ring-track" cx="50" cy="50" r="40"></circle>
+                          <circle class="report-ring-progress" id="report-ring-progress" cx="50" cy="50" r="40"></circle>
+                        </svg>
+                        <div class="report-hero-score">
+                          <strong id="report-health">—</strong>
+                          <span>/ 100</span>
+                        </div>
                       </div>
+                      <span class="report-hero-status" id="report-health-label" data-tone="neutral">Not scanned</span>
                     </div>
                     <div class="report-stat-strip" aria-label="Scan metrics summary">
                       <div class="report-stat-cell">
@@ -863,6 +905,27 @@
                     </ol>
                   </section>
 
+                  <section class="report-section-block" aria-labelledby="report-devices-heading">
+                    <div class="report-section-head">
+                      <h4 class="report-section-title" id="report-devices-heading">Devices summary</h4>
+                      <span class="report-section-meta" id="report-devices-meta"></span>
+                    </div>
+                    <div class="report-devices-table-wrap">
+                      <table class="report-devices-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Device</th>
+                            <th scope="col" class="num">Avg</th>
+                            <th scope="col" class="num">Max</th>
+                            <th scope="col" class="num">Loss</th>
+                            <th scope="col" class="status-col">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody id="report-devices-rows"></tbody>
+                      </table>
+                    </div>
+                  </section>
+
                   <section class="report-section-block" aria-labelledby="report-network-heading">
                     <h4 class="report-section-title" id="report-network-heading">Network details</h4>
                     <dl class="report-details-grid">
@@ -882,14 +945,80 @@
                       <div class="glossary-row"><dt>Open port</dt><dd>A network service listening on a device for connections.</dd></div>
                     </dl>
                   </details>
-
-                  <p class="export-status" id="export-status" role="status" aria-live="polite">Use the toolbar above to export HTML, PDF, or copy a plain-text summary.</p>
                 </article>
               </div>
             </div>
           </section>
 
           <section class="page-section" id="page-security" data-page="security" aria-label="Security" hidden>
+            <div class="security-workspace security-skeleton" id="security-skeleton" data-skeleton hidden aria-hidden="true">
+              <div class="security-toolbar-strip">
+                <div class="skeleton skeleton-segment-bar"></div>
+                <div class="skeleton skeleton-devices-meta"></div>
+              </div>
+              <div class="security-split">
+                <div class="security-findings-pane">
+                  <div class="security-section">
+                    <div class="skeleton skeleton-section-label"></div>
+                    <div class="severity-group skeleton-security-group">
+                      <div class="skeleton-finding-row">
+                        <span class="skeleton skeleton-dot-sm"></span>
+                        <div class="skeleton-finding-copy">
+                          <div class="skeleton skeleton-line skeleton-line-title"></div>
+                          <div class="skeleton skeleton-line skeleton-line-sub"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="security-section">
+                    <div class="skeleton skeleton-section-label"></div>
+                    <div class="severity-group skeleton-security-group">
+                      <div class="skeleton-finding-row">
+                        <span class="skeleton skeleton-dot-sm"></span>
+                        <div class="skeleton-finding-copy">
+                          <div class="skeleton skeleton-line skeleton-line-title"></div>
+                          <div class="skeleton skeleton-line skeleton-line-sub"></div>
+                        </div>
+                      </div>
+                      <div class="skeleton-finding-row">
+                        <span class="skeleton skeleton-dot-sm"></span>
+                        <div class="skeleton-finding-copy">
+                          <div class="skeleton skeleton-line skeleton-line-short"></div>
+                          <div class="skeleton skeleton-line skeleton-line-sub"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="severity-group skeleton-disclosure-bar">
+                    <div class="skeleton skeleton-line skeleton-line-short"></div>
+                  </div>
+                </div>
+                <div class="card security-detail-panel">
+                  <div class="security-detail-content">
+                    <div class="security-detail-head skeleton-detail-head">
+                      <div class="skeleton skeleton-badge-sm"></div>
+                      <div class="skeleton skeleton-line skeleton-line-heading"></div>
+                      <div class="skeleton skeleton-line skeleton-line-sub"></div>
+                    </div>
+                    <div class="security-detail-block skeleton-detail-block">
+                      <div class="skeleton skeleton-section-label"></div>
+                      <div class="skeleton skeleton-line"></div>
+                      <div class="skeleton skeleton-line skeleton-line-title"></div>
+                    </div>
+                    <div class="security-detail-block skeleton-detail-block">
+                      <div class="skeleton skeleton-section-label"></div>
+                      <div class="skeleton skeleton-line"></div>
+                      <div class="skeleton skeleton-line skeleton-line-short"></div>
+                    </div>
+                    <div class="security-detail-actions">
+                      <div class="skeleton skeleton-btn"></div>
+                      <div class="skeleton skeleton-btn"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="page-empty-state card" id="security-empty-state">
               <span class="page-empty-icon" aria-hidden="true">
                 <svg class="icon"><use href="#icon-security"></use></svg>
@@ -903,50 +1032,38 @@
             </div>
 
             <div class="security-workspace" id="security-workspace" hidden>
-              <div class="security-summary-strip" role="toolbar" aria-label="Security severity summary and filters">
-                <button class="security-filter-pill is-active" type="button" data-security-filter="all" aria-pressed="true">
-                  <span class="sev-dot sev-dot-neutral" aria-hidden="true"></span>
-                  <span>All</span>
-                  <strong id="security-all-count">0</strong>
-                </button>
-                <button class="security-filter-pill" type="button" data-security-filter="high" aria-pressed="false">
-                  <span class="sev-dot sev-dot-high" aria-hidden="true"></span>
-                  <span>High</span>
-                  <strong id="high-risk-count">0</strong>
-                </button>
-                <button class="security-filter-pill" type="button" data-security-filter="medium" aria-pressed="false">
-                  <span class="sev-dot sev-dot-medium" aria-hidden="true"></span>
-                  <span>Medium</span>
-                  <strong id="medium-risk-count">0</strong>
-                </button>
-                <button class="security-filter-pill" type="button" data-security-filter="info" aria-pressed="false">
-                  <span class="sev-dot sev-dot-info" aria-hidden="true"></span>
-                  <span>Info</span>
-                  <strong id="info-risk-count">0</strong>
-                </button>
-                <div class="security-strip-meta">
-                  <span id="security-devices-checked">0 devices checked</span>
-                  <span class="statusbar-sep" aria-hidden="true"></span>
-                  <span id="security-state">Ready</span>
+              <div class="security-toolbar-strip" role="toolbar" aria-label="Security severity filters">
+                <div class="segmented-control security-filter-control" role="group" aria-label="Filter findings by severity">
+                  <button class="segment-button is-active" type="button" data-security-filter="all" aria-pressed="true">
+                    <span>All</span>
+                    <span class="segment-count" id="security-all-count">0</span>
+                  </button>
+                  <button class="segment-button" type="button" data-security-filter="high" aria-pressed="false">
+                    <span>High</span>
+                    <span class="segment-count" id="high-risk-count">0</span>
+                  </button>
+                  <button class="segment-button" type="button" data-security-filter="medium" aria-pressed="false">
+                    <span>Medium</span>
+                    <span class="segment-count" id="medium-risk-count">0</span>
+                  </button>
+                  <button class="segment-button" type="button" data-security-filter="info" aria-pressed="false">
+                    <span>Info</span>
+                    <span class="segment-count" id="info-risk-count">0</span>
+                  </button>
                 </div>
+                <span class="security-devices-meta" id="security-devices-checked">0 devices checked</span>
               </div>
-
-              <section class="security-priority-section" aria-labelledby="security-priority-title">
-                <div class="security-section-header">
-                  <h3 id="security-priority-title">Priority actions</h3>
-                  <span class="card-count" id="security-priority-state">0 actions</span>
-                </div>
-                <div class="security-priority-row" id="security-priority-list"></div>
-              </section>
 
               <div class="security-split">
                 <div class="security-findings-pane">
-                  <section class="card security-new-devices-card" id="security-new-devices" aria-labelledby="new-device-heading" hidden>
-                    <div class="card-heading">
-                      <h3 id="new-device-heading">New / Unfamiliar Devices</h3>
-                      <span class="card-count" id="security-new-pill">0 unverified</span>
+                  <section class="security-section" id="security-new-devices" aria-labelledby="new-device-heading" hidden>
+                    <div class="security-section-header-row">
+                      <h4 class="security-section-label" id="new-device-heading">New devices</h4>
+                      <span class="security-section-count" id="security-new-pill">0 unverified</span>
                     </div>
-                    <div class="security-new-list" id="security-new-devices-list"></div>
+                    <div class="card security-new-devices-card">
+                      <div class="security-new-list" id="security-new-devices-list"></div>
+                    </div>
                   </section>
 
                   <div class="security-severity-groups" id="security-severity-groups"></div>
@@ -961,7 +1078,7 @@
                     >
                       <span class="severity-group-title">
                         <span class="sev-chevron" aria-hidden="true"><svg class="icon"><use href="#icon-chevron"></use></svg></span>
-                        <span>Recommendations</span>
+                        <span>General recommendations (Firewall &amp; Passwords)</span>
                       </span>
                       <span class="card-count">3 items</span>
                     </button>
@@ -1017,8 +1134,8 @@
         <footer class="statusbar" id="statusbar" role="status" aria-live="polite">
           <div class="statusbar-idle" id="statusbar-idle">
             <div class="statusbar-group">
-              <span class="status-pill status-neutral statusbar-pill" id="connection-status">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+              <span class="statusbar-status" id="connection-status" data-tone="neutral">
+                <span class="statusbar-status-dot" aria-hidden="true"></span>
                 <span>Ready to scan</span>
               </span>
               <span class="statusbar-sep" aria-hidden="true"></span>
@@ -1251,35 +1368,6 @@
         }
 
         syncToolbar("dashboard");
-
-        pageButtons.forEach((button) => {
-          button.addEventListener("click", (event) => {
-            event.preventDefault();
-            const target = button.dataset.pageTarget;
-            if (pageTitle && PAGE_TITLES[target]) {
-              pageTitle.textContent = PAGE_TITLES[target];
-            }
-            pages.forEach((page) => {
-              page.hidden = page.dataset.page !== target;
-            });
-            syncToolbar(target);
-            document.querySelectorAll(".nav-link[data-page-target]").forEach((navLink) => {
-              const active = navLink.dataset.pageTarget === target;
-              navLink.classList.toggle("is-active", active);
-              if (active) {
-                navLink.setAttribute("aria-current", "page");
-              } else {
-                navLink.removeAttribute("aria-current");
-              }
-            });
-            if (mainContent) mainContent.scrollTop = 0;
-          });
-        });
-
-        document.querySelector("[data-dismiss-alert]").addEventListener("click", () => {
-          document.getElementById("network-alert").hidden = true;
-        });
-
       })();
     </script>
     <script src="app.js" defer></script>

@@ -203,6 +203,14 @@ def test_radar_axes_detailed_network_signals_and_help_copy(tmp_path) -> None:
     assert spiky_lan["stability"] < 25
     assert spiky_lan["stability"] < spiky_lan["speed"]
 
+    spread_details = compute_radar_details([
+        {"avg_latency_ms": 10, "max_latency_ms": 10, "packet_loss_pct": 0, "status": "Healthy"},
+        {"avg_latency_ms": 20, "max_latency_ms": 20, "packet_loss_pct": 0, "status": "Healthy"},
+        {"avg_latency_ms": 73, "max_latency_ms": 73, "packet_loss_pct": 0, "status": "Healthy"},
+        {"avg_latency_ms": 505, "max_latency_ms": 505, "packet_loss_pct": 0, "status": "Slow"},
+    ])
+    assert spread_details["stability"]["summary"] == "Response times vary by up to 353 ms."
+
     loss_0 = compute_radar_axes([{
         "avg_latency_ms": 20,
         "max_latency_ms": 25,

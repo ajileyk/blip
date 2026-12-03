@@ -256,6 +256,16 @@ def _evaluate_radar(
     )
     worst_spread = max(jitter_spreads) if jitter_spreads else None
     worst_max = max(reachable_maximums) if reachable_maximums else None
+    network_spread = (
+        max(0.0, worst_max - avg_latency)
+        if worst_max is not None and avg_latency is not None
+        else None
+    )
+    reported_spread = (
+        max(v for v in (worst_spread, network_spread) if v is not None)
+        if (worst_spread is not None or network_spread is not None)
+        else None
+    )
     avg_loss = sum(losses) / len(losses)
     worst_loss = max(losses)
 
@@ -307,11 +317,11 @@ def _evaluate_radar(
         ),
         "stability": (
             (
-                f"Response times vary by up to {round(worst_spread)} ms."
-                if round(worst_spread) > 5
-                else f"All replies stayed steady within {round(worst_spread)} ms."
+                f"Response times vary by up to {round(reported_spread)} ms."
+                if round(reported_spread) > 5
+                else f"All replies stayed steady within {round(reported_spread)} ms."
             )
-            if worst_spread is not None
+            if reported_spread is not None
             else "No reachable latency stability data available."
         ),
         "packet_loss": (
