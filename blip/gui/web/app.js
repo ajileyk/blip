@@ -152,10 +152,26 @@
     return tooltipElement;
   }
 
+  function tooltipText(target) {
+    if (!target || !target.dataset) return "";
+    if (target.dataset.tooltip) return target.dataset.tooltip;
+    if (target.dataset.tooltipCollapsed && window.innerWidth <= 900) {
+      return target.dataset.tooltipCollapsed;
+    }
+    return "";
+  }
+
   function positionTooltip(target, tip) {
     const margin = 8;
     const rect = target.getBoundingClientRect();
     const tipRect = tip.getBoundingClientRect();
+    if (window.innerWidth <= 900 && target.closest && target.closest(".sidebar")) {
+      const left = clamp(rect.right + margin, margin, Math.max(margin, window.innerWidth - tipRect.width - margin));
+      const top = clamp(rect.top + (rect.height - tipRect.height) / 2, margin, Math.max(margin, window.innerHeight - tipRect.height - margin));
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+      return;
+    }
     let left = rect.left + (rect.width - tipRect.width) / 2;
     left = clamp(left, margin, Math.max(margin, window.innerWidth - tipRect.width - margin));
     let top = rect.top - tipRect.height - margin;
@@ -182,7 +198,7 @@
 
   function showTooltip(target) {
     if (!target || !target.isConnected) return;
-    const text = target.dataset.tooltip || "";
+    const text = tooltipText(target);
     if (!text) return;
     if (tooltipTarget && tooltipTarget !== target && tooltipTarget.getAttribute("aria-describedby") === "blip-tooltip") {
       tooltipTarget.removeAttribute("aria-describedby");
@@ -201,7 +217,7 @@
       clearTimeout(tooltipTimer);
       tooltipTimer = null;
     }
-    if (!target || !target.dataset.tooltip) return;
+    if (!tooltipText(target)) return;
     if (delayMs <= 0) {
       showTooltip(target);
     } else {
@@ -214,8 +230,8 @@
 
   function initTooltips() {
     document.addEventListener("pointerover", (event) => {
-      const trigger = event.target.closest && event.target.closest("[data-tooltip]");
-      if (!trigger) {
+      const trigger = event.target.closest && event.target.closest("[data-tooltip], [data-tooltip-collapsed]");
+      if (!trigger || !tooltipText(trigger)) {
         if (tooltipTarget) hideTooltip();
         return;
       }
@@ -223,12 +239,12 @@
     });
     document.addEventListener("pointerout", (event) => {
       if (!tooltipTarget) return;
-      const next = event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest("[data-tooltip]");
+      const next = event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest("[data-tooltip], [data-tooltip-collapsed]");
       if (next !== tooltipTarget) hideTooltip();
     });
     document.addEventListener("focusin", (event) => {
-      const trigger = event.target.closest && event.target.closest("[data-tooltip]");
-      if (!trigger) return;
+      const trigger = event.target.closest && event.target.closest("[data-tooltip], [data-tooltip-collapsed]");
+      if (!trigger || !tooltipText(trigger)) return;
       let keyboardFocus = true;
       try {
         keyboardFocus = trigger.matches(":focus-visible");
@@ -323,8 +339,11 @@
       ["scan-button", buttons.scan_network],
       ["cancel-scan-button", buttons.cancel],
       ["export-pdf-button", buttons.export_pdf],
+      ["toolbar-export-pdf-button", buttons.export_pdf],
       ["export-html-button", buttons.export_html],
+      ["toolbar-export-html-button", buttons.export_html],
       ["copy-summary-button", buttons.copy_summary],
+      ["toolbar-copy-summary-button", buttons.copy_summary],
       ["live-watch-start", buttons.start],
       ["troubleshoot-button", buttons.check_connection],
       ["security-check-button", buttons.check_security],
@@ -369,9 +388,20 @@
     const activeSubnet = (networkInfo && networkInfo.subnet)
       || (latestScan && (latestScan.subnet || latestScan.network))
       || "—";
+    const routerDevice = devices.find(
+      (item) => item && (item.device_role === "Main Router" || item.device_type === "router"),
+    );
+    const gatewayIp = (networkInfo && networkInfo.gateway_ip)
+      || (routerDevice && routerDevice.ip_address)
+      || "—";
+    setText("statusbar-gateway", `Gateway: ${gatewayIp}`);
     setText("network-range", `Local IP: ${activeIp} · Subnet: ${activeSubnet}`);
     const timestamp = latestScan && (latestScan.timestamp || latestScan.started_at);
     setText("last-scan", `Last scan: ${formatDate(timestamp)}`);
+    setText(
+      "statusbar-device-count",
+      latestScan ? `${devices.length} ${pluralize(devices.length, "device")}` : "0 devices",
+    );
     const deviceCount = document.getElementById("device-count");
     const deviceCountPill = deviceCount && deviceCount.parentElement;
     const countLabel = latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet";
@@ -720,13 +750,18 @@
     hideTooltip();
     setText("topbar-page-title", PAGE_TITLES[name] || "Dashboard");
     document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page !== target; });
+    document.querySelectorAll(".toolbar-group[data-toolbar-pages]").forEach((group) => {
+      const targets = String(group.dataset.toolbarPages || "").split(/\s+/);
+      group.hidden = !targets.includes(name);
+    });
     document.querySelectorAll(".nav-link[data-page-target]").forEach((button) => {
       const active = button.dataset.pageTarget === name;
       button.classList.toggle("is-active", active);
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    window.scrollTo({ top: 0, behavior: "auto" });
+    const mainContent = document.getElementById("main-content");
+    if (mainContent) mainContent.scrollTop = 0;
     if (name === "devices") requestAnimationFrame(refreshDeviceTruncationTooltips);
   }
 
@@ -1372,6 +1407,8 @@
 
   function setScanRunning(running) {
     document.body.classList.toggle("is-scanning", running);
+    const statusbarIdle = document.getElementById("statusbar-idle");
+    if (statusbarIdle) statusbarIdle.hidden = running;
     document.getElementById("scan-progress").hidden = !running;
     document.getElementById("cancel-scan-button").hidden = !running;
     document.getElementById("scan-button").disabled = running;
@@ -1726,6 +1763,12 @@
     renderReports();
     document.getElementById("scan-button").addEventListener("click", startScan);
     document.addEventListener("click", (event) => {
+      const triggerButton = event.target.closest && event.target.closest("[data-trigger-id]");
+      if (triggerButton) {
+        const forwarded = document.getElementById(triggerButton.dataset.triggerId);
+        if (forwarded) forwarded.click();
+        return;
+      }
       if (event.target.closest("[data-empty-scan]")) startScan();
       if (event.target.closest("[data-empty-security]")) {
         const select = document.getElementById("security-device");

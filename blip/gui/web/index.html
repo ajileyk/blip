@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#F2F2F7">
+    <meta name="theme-color" content="#F5F5F7">
     <title>BLIP Network Monitor</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Crect width='36' height='36' rx='10' fill='%23007AFF'/%3E%3Ccircle cx='18' cy='18' r='12' stroke='%23FFF' stroke-opacity='.28' stroke-width='1.75'/%3E%3Cpath d='M12 7.61A12 12 0 0 1 28.39 24' stroke='%23FFF' stroke-width='1.75' stroke-linecap='round'/%3E%3Cpath d='M14.38 11.72A7.25 7.25 0 0 1 24.28 21.63' stroke='%23FFF' stroke-width='1.75' stroke-linecap='round'/%3E%3Ccircle cx='18' cy='18' r='2.75' fill='%23FFF'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css">
@@ -128,43 +128,46 @@
         </a>
 
         <nav class="primary-nav" aria-label="Primary">
-          <button class="nav-link is-active" type="button" data-page-target="dashboard" aria-current="page" aria-label="Dashboard">
-            <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
-            <span>Dashboard</span>
-          </button>
-          <button class="nav-link" type="button" data-page-target="devices" aria-label="Devices">
-            <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
-            <span>Devices</span>
-          </button>
-          <button class="nav-link" type="button" data-page-target="ping-test" aria-label="Live Watch">
-            <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
-            <span>Live Watch</span>
-          </button>
-          <button class="nav-link" type="button" data-page-target="reports" aria-label="Reports">
-            <svg class="icon" aria-hidden="true"><use href="#icon-reports"></use></svg>
-            <span>Reports</span>
-          </button>
-          <button class="nav-link" type="button" data-page-target="security" aria-label="Security">
-            <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
-            <span>Security</span>
-          </button>
+          <div class="nav-group" role="group" aria-labelledby="nav-group-monitor">
+            <span class="nav-group-label" id="nav-group-monitor">Monitor</span>
+            <button class="nav-link is-active" type="button" data-page-target="dashboard" aria-current="page" aria-label="Dashboard" data-tooltip-collapsed="Dashboard">
+              <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"></use></svg>
+              <span>Dashboard</span>
+            </button>
+            <button class="nav-link" type="button" data-page-target="devices" aria-label="Devices" data-tooltip-collapsed="Devices">
+              <svg class="icon" aria-hidden="true"><use href="#icon-devices"></use></svg>
+              <span>Devices</span>
+            </button>
+            <button class="nav-link" type="button" data-page-target="ping-test" aria-label="Live Watch" data-tooltip-collapsed="Live Watch">
+              <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+              <span>Live Watch</span>
+            </button>
+          </div>
+
+          <div class="nav-group" role="group" aria-labelledby="nav-group-tools">
+            <span class="nav-group-label" id="nav-group-tools">Tools</span>
+            <button class="nav-link" type="button" data-page-target="reports" aria-label="Reports" data-tooltip-collapsed="Reports">
+              <svg class="icon" aria-hidden="true"><use href="#icon-reports"></use></svg>
+              <span>Reports</span>
+            </button>
+            <button class="nav-link" type="button" data-page-target="security" aria-label="Security" data-tooltip-collapsed="Security">
+              <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+              <span>Security</span>
+            </button>
+          </div>
         </nav>
 
         <div class="sidebar-bottom">
-          <button
-            class="theme-toggle"
-            id="theme-toggle"
-            type="button"
-            role="switch"
-            aria-checked="false"
-            aria-label="Switch to dark theme"
-            data-tooltip="Switch between Light and Dark theme"
-          >
-            <svg class="icon theme-icon-light" aria-hidden="true"><use href="#icon-sun"></use></svg>
-            <svg class="icon theme-icon-dark" aria-hidden="true"><use href="#icon-moon"></use></svg>
-            <span id="theme-label">Dark theme</span>
-            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          </button>
+          <div class="theme-segmented" id="theme-segmented" role="group" aria-label="Appearance">
+            <button class="theme-segment is-active" type="button" data-theme-option="light" aria-pressed="true" aria-label="Light theme" data-tooltip-collapsed="Light theme">
+              <svg class="icon" aria-hidden="true"><use href="#icon-sun"></use></svg>
+              <span>Light</span>
+            </button>
+            <button class="theme-segment" type="button" data-theme-option="dark" aria-pressed="false" aria-label="Dark theme" data-tooltip-collapsed="Dark theme">
+              <svg class="icon" aria-hidden="true"><use href="#icon-moon"></use></svg>
+              <span>Dark</span>
+            </button>
+          </div>
           <div class="local-status">
             <span class="status-dot" aria-hidden="true"></span>
             <span>Local only</span>
@@ -176,69 +179,67 @@
         <header class="topbar">
           <div class="topbar-copy">
             <h1 id="topbar-page-title">Dashboard</h1>
-            <div class="header-meta">
-              <span class="meta-chip" id="local-network-chip" data-tooltip="Active local IPv4 address and CIDR network range">
-                <svg class="icon" aria-hidden="true"><use href="#icon-router"></use></svg>
-                <span id="network-range">Local IP: — · Subnet: —</span>
-              </span>
-              <span class="meta-chip">
-                <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>
-                <span id="last-scan">Last scan: Not yet scanned</span>
-              </span>
-              <span class="status-pill status-neutral" id="connection-status">
-                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                <span>Ready to scan</span>
-              </span>
-            </div>
           </div>
           <div class="topbar-actions">
-            <button class="button button-primary" id="scan-button" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#icon-scan"></use></svg>
-              <span>Scan network</span>
-            </button>
-            <button class="button button-secondary" id="cancel-scan-button" type="button" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
-              <span>Cancel</span>
-            </button>
-            <button class="button button-secondary" id="download-report-button" type="button" data-tooltip="Save the latest network report as PDF">
-              <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
-              <span>Download report</span>
-            </button>
+            <div class="toolbar-group" data-toolbar-pages="dashboard devices">
+              <button class="button button-secondary" id="download-report-button" type="button" data-tooltip="Save the latest network report as PDF">
+                <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+                <span>Download PDF</span>
+              </button>
+              <button class="button button-primary" id="scan-button" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-scan"></use></svg>
+                <span>Scan network</span>
+              </button>
+            </div>
+            <div class="toolbar-group" data-toolbar-pages="ping-test" hidden>
+              <button class="button button-secondary" id="troubleshoot-button" type="button">
+                <span>Check connection</span>
+              </button>
+              <button class="button button-primary" id="live-watch-start" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+                <span>Start</span>
+              </button>
+              <button class="button button-primary" id="live-watch-stop" type="button" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+                <span>Stop</span>
+              </button>
+            </div>
+            <div class="toolbar-group" data-toolbar-pages="reports" hidden>
+              <button class="button button-secondary" id="toolbar-copy-summary-button" type="button" data-trigger-id="copy-summary-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
+                <span>Copy summary</span>
+              </button>
+              <button class="button button-secondary" id="toolbar-export-html-button" type="button" data-trigger-id="export-html-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-globe"></use></svg>
+                <span>Export HTML</span>
+              </button>
+              <button class="button button-primary" id="toolbar-export-pdf-button" type="button" data-trigger-id="export-pdf-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-text"></use></svg>
+                <span>Export PDF</span>
+              </button>
+            </div>
+            <div class="toolbar-group" data-toolbar-pages="security" hidden>
+              <button class="button button-primary" id="security-check-button" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
+                <span>Check security</span>
+              </button>
+            </div>
           </div>
         </header>
 
-        <section class="scan-progress" id="scan-progress" aria-live="polite" hidden>
-          <div class="progress-copy">
-            <span class="progress-title">Scanning your local network</span>
-            <span id="scan-progress-label">Getting ready…</span>
-          </div>
-          <div
-            class="progress-track"
-            id="scan-progress-track"
-            role="progressbar"
-            aria-label="Network scan progress"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="0"
-          >
-            <span class="progress-value" id="scan-progress-value"></span>
-          </div>
-        </section>
-
-        <section class="alert-banner" id="network-alert" role="status" aria-live="polite" hidden>
-          <span class="alert-icon" aria-hidden="true">
-            <svg class="icon"><use href="#icon-alert"></use></svg>
-          </span>
-          <div class="alert-copy">
-            <strong id="network-alert-title">Connection needs a closer look</strong>
-            <p id="network-alert-message">Some devices are responding slowly or losing network checks.</p>
-          </div>
-          <button class="text-button alert-dismiss" type="button" data-dismiss-alert>
-            Dismiss
-          </button>
-        </section>
-
         <main class="page-content" id="main-content">
+          <section class="alert-banner" id="network-alert" role="status" aria-live="polite" hidden>
+            <span class="alert-icon" aria-hidden="true">
+              <svg class="icon"><use href="#icon-alert"></use></svg>
+            </span>
+            <div class="alert-copy">
+              <strong id="network-alert-title">Connection needs a closer look</strong>
+              <p id="network-alert-message">Some devices are responding slowly or losing network checks.</p>
+            </div>
+            <button class="text-button alert-dismiss" type="button" data-dismiss-alert>
+              Dismiss
+            </button>
+          </section>
           <section class="page-section" id="page-dashboard" data-page="dashboard" aria-label="Dashboard">
             <div class="dashboard-grid">
               <section class="card score-card" aria-labelledby="health-score-title">
@@ -557,7 +558,7 @@
                             <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-devices"></use></svg></span>
                             <strong>Your devices appear after a scan</strong>
                             <span>Scan your local network to view connected devices.</span>
-                            <button class="button button-primary button-empty-scan" type="button" data-empty-scan><span>Scan network</span></button>
+                            <button class="button button-secondary button-empty-scan" type="button" data-empty-scan><span>Scan network</span></button>
                           </div>
                         </div>
                       </td>
@@ -621,14 +622,6 @@
                   <select id="live-watch-target">
                     <option value="">Select a scanned device</option>
                   </select>
-                  <button class="button button-primary" id="live-watch-start" type="button">
-                    <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
-                    <span>Start</span>
-                  </button>
-                  <button class="button button-secondary" id="live-watch-stop" type="button" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
-                    <span>Stop</span>
-                  </button>
                 </div>
                 <div class="metric-grid">
                   <div class="metric-tile">
@@ -664,9 +657,6 @@
                   <div>
                     <h3 id="troubleshoot-title">Connection check</h3>
                   </div>
-                  <button class="button button-secondary" id="troubleshoot-button" type="button">
-                    <span>Check connection</span>
-                  </button>
                 </div>
                 <ol class="troubleshoot-steps">
                   <li class="troubleshoot-step" data-hop="adapter">
@@ -815,15 +805,11 @@
               <section class="card security-toolbar-card" aria-label="Security check target">
                 <div class="security-toolbar">
                   <label class="security-device-field" for="security-device">
-                    <span class="sr-only">Choose device for port check</span>
+                    <span class="field-label">Target device</span>
                     <select id="security-device">
                       <option value="">Choose a device</option>
                     </select>
                   </label>
-                  <button class="button button-primary security-check-cta" id="security-check-button" type="button">
-                    <svg class="icon" aria-hidden="true"><use href="#icon-security"></use></svg>
-                    <span>Check security</span>
-                  </button>
                 </div>
               </section>
               <section class="inset-alert security-new-devices" id="security-new-devices" aria-live="polite" hidden>
@@ -880,7 +866,7 @@
                     </span>
                     <strong>No security check yet</strong>
                     <span>Run a check on a selected local device to see its open ports.</span>
-                    <button class="button button-primary" type="button" data-empty-security><span>Check security</span></button>
+                    <button class="button button-secondary" type="button" data-empty-security><span>Check security</span></button>
                   </div>
                 </div>
                 <div class="port-findings-list" id="port-findings" hidden></div>
@@ -915,8 +901,45 @@
           </section>
         </main>
 
-        <footer class="app-footer">
-          <span>Scans are limited to your private network.</span>
+        <footer class="statusbar" id="statusbar" role="status" aria-live="polite">
+          <div class="statusbar-idle" id="statusbar-idle">
+            <div class="statusbar-group">
+              <span class="status-pill status-neutral statusbar-pill" id="connection-status">
+                <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
+                <span>Ready to scan</span>
+              </span>
+              <span class="statusbar-sep" aria-hidden="true"></span>
+              <span class="statusbar-item" id="last-scan">Last scan: Not yet scanned</span>
+              <span class="statusbar-sep" aria-hidden="true"></span>
+              <span class="statusbar-item" id="statusbar-device-count">0 devices</span>
+            </div>
+            <div class="statusbar-group statusbar-meta">
+              <span class="statusbar-item" id="statusbar-gateway">Gateway: —</span>
+              <span class="statusbar-sep" aria-hidden="true"></span>
+              <span class="statusbar-item" id="network-range" data-tooltip="Active local IPv4 address and CIDR network range">Local IP: — · Subnet: —</span>
+            </div>
+          </div>
+          <div class="statusbar-scan" id="scan-progress" hidden>
+            <div class="statusbar-scan-left">
+              <span class="statusbar-pulse" aria-hidden="true"></span>
+              <span class="statusbar-scan-title">Scanning</span>
+              <div
+                class="progress-track statusbar-progress-track"
+                id="scan-progress-track"
+                role="progressbar"
+                aria-label="Network scan progress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <span class="progress-value" id="scan-progress-value"></span>
+              </div>
+              <span class="statusbar-item" id="scan-progress-label">Getting ready…</span>
+            </div>
+            <button class="statusbar-cancel" id="cancel-scan-button" type="button" hidden>
+              Cancel
+            </button>
+          </div>
         </footer>
       </div>
     </div>
@@ -1020,8 +1043,9 @@
       (() => {
         const pageButtons = document.querySelectorAll("[data-page-target]");
         const pages = document.querySelectorAll("[data-page]");
-        const themeToggle = document.getElementById("theme-toggle");
-        const themeLabel = document.getElementById("theme-label");
+        const toolbarGroups = document.querySelectorAll(".toolbar-group[data-toolbar-pages]");
+        const themeSegments = document.querySelectorAll("[data-theme-option]");
+        const mainContent = document.getElementById("main-content");
         const helpModal = document.getElementById("help-modal");
         const helpOpenButtons = document.querySelectorAll("[data-help-open]");
 
@@ -1030,14 +1054,13 @@
           document.documentElement.dataset.theme = isDark ? "dark" : "light";
           const themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) {
-            themeMeta.setAttribute("content", isDark ? "#0A0A0C" : "#F2F2F7");
+            themeMeta.setAttribute("content", isDark ? "#161618" : "#F5F5F7");
           }
-          themeToggle.setAttribute("aria-checked", String(isDark));
-          themeToggle.setAttribute(
-            "aria-label",
-            isDark ? "Switch to light theme" : "Switch to dark theme"
-          );
-          themeLabel.textContent = isDark ? "Light theme" : "Dark theme";
+          themeSegments.forEach((button) => {
+            const active = (button.dataset.themeOption === "dark") === isDark;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", String(active));
+          });
           if (persist) {
             try {
               localStorage.setItem("blip-theme", isDark ? "dark" : "light");
@@ -1055,8 +1078,10 @@
         }
         setTheme(savedTheme, false);
 
-        themeToggle.addEventListener("click", () => {
-          setTheme(themeToggle.getAttribute("aria-checked") === "false" ? "dark" : "light", true);
+        themeSegments.forEach((button) => {
+          button.addEventListener("click", () => {
+            setTheme(button.dataset.themeOption === "dark" ? "dark" : "light", true);
+          });
         });
 
         const PAGE_TITLES = {
@@ -1068,6 +1093,15 @@
         };
         const pageTitle = document.getElementById("topbar-page-title");
 
+        function syncToolbar(target) {
+          toolbarGroups.forEach((group) => {
+            const targets = String(group.dataset.toolbarPages || "").split(/\s+/);
+            group.hidden = !targets.includes(target);
+          });
+        }
+
+        syncToolbar("dashboard");
+
         pageButtons.forEach((button) => {
           button.addEventListener("click", (event) => {
             event.preventDefault();
@@ -1078,6 +1112,7 @@
             pages.forEach((page) => {
               page.hidden = page.dataset.page !== target;
             });
+            syncToolbar(target);
             document.querySelectorAll(".nav-link[data-page-target]").forEach((navLink) => {
               const active = navLink.dataset.pageTarget === target;
               navLink.classList.toggle("is-active", active);
@@ -1087,7 +1122,7 @@
                 navLink.removeAttribute("aria-current");
               }
             });
-            window.scrollTo({ top: 0, behavior: "auto" });
+            if (mainContent) mainContent.scrollTop = 0;
           });
         });
 
