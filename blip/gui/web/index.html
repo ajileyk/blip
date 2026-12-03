@@ -195,14 +195,6 @@
               <button class="button button-secondary" id="troubleshoot-button" type="button">
                 <span>Check connection</span>
               </button>
-              <button class="button button-primary" id="live-watch-start" type="button">
-                <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
-                <span>Start</span>
-              </button>
-              <button class="button button-primary" id="live-watch-stop" type="button" hidden>
-                <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
-                <span>Stop</span>
-              </button>
             </div>
             <div class="toolbar-group" data-toolbar-pages="reports" hidden>
               <button class="button button-secondary" id="toolbar-copy-summary-button" type="button" data-trigger-id="copy-summary-button">
@@ -606,54 +598,108 @@
             </section>
           </section>
 
-          <section class="page-section" id="page-ping-test" data-page="ping-test" aria-label="Live Watch" hidden>
-            <div class="two-column-grid">
+          <section class="page-section live-watch-page" id="page-ping-test" data-page="ping-test" aria-label="Live Watch" hidden>
+            <div class="live-watch-layout">
+              <div class="live-watch-stage">
+                <section class="alert-banner live-watch-alert" id="live-watch-alert" role="status" aria-live="polite" hidden>
+                <span class="alert-icon" aria-hidden="true">
+                  <svg class="icon"><use href="#icon-alert"></use></svg>
+                </span>
+                <div class="alert-copy">
+                  <strong id="live-watch-alert-title">High response time detected</strong>
+                  <p id="live-watch-alert-message">Latency or packet loss exceeded the healthy threshold.</p>
+                </div>
+                <button class="text-button alert-dismiss" type="button" data-dismiss-live-alert>
+                  Dismiss
+                </button>
+              </section>
+
               <section class="card live-watch-card" aria-labelledby="live-watch-title">
                 <div class="card-heading">
                   <div>
-                    <h3 id="live-watch-title">Choose a device to monitor</h3>
+                    <h3 id="live-watch-title">Live Watch &amp; Ping Test</h3>
                   </div>
                   <span class="status-pill status-neutral" id="live-watch-state">
                     <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
                     <span>Not running</span>
                   </span>
                 </div>
-                <div class="form-row">
-                  <label class="field-label" for="live-watch-target">Local device</label>
-                  <select id="live-watch-target">
-                    <option value="">Select a scanned device</option>
-                  </select>
-                </div>
-                <div class="metric-grid">
-                  <div class="metric-tile">
-                    <span class="metric-label">Live average</span>
-                    <strong id="live-average">—</strong>
-                    <span class="metric-unit">ms</span>
-                  </div>
-                  <div class="metric-tile">
-                    <span class="metric-label">Live maximum</span>
-                    <strong id="live-maximum">—</strong>
-                    <span class="metric-unit">ms</span>
-                  </div>
-                  <div class="metric-tile">
-                    <span class="metric-label">Packet loss</span>
-                    <strong id="live-loss">—</strong>
-                    <span class="metric-unit">%</span>
-                  </div>
-                </div>
-                <div class="chart-placeholder live-chart-placeholder" id="live-chart" role="group" aria-label="Empty Live Watch chart axes. No samples yet.">
-                  <span class="chart-placeholder-icon" aria-hidden="true">
-                    <svg class="icon"><use href="#icon-ping"></use></svg>
-                  </span>
-                  <p>Start Live Watch to see recent response times.</p>
-                </div>
-                <div class="status-pill status-neutral metric-footnote">
-                  <span class="status-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-clock"></use></svg></span>
-                  <span>Live samples stay on this device</span>
-                </div>
-              </section>
 
-              <section class="card troubleshoot-card" aria-labelledby="troubleshoot-title">
+                <div class="live-controls-row">
+                  <label class="live-host-field" for="live-watch-target">
+                    <span class="field-label">Host</span>
+                    <select id="live-watch-target">
+                      <option value="">Select a scanned device</option>
+                    </select>
+                  </label>
+
+                  <div class="segmented-control live-interval-control" role="group" aria-label="Sampling interval">
+                    <button class="segment-button is-active" type="button" data-live-interval="1" aria-pressed="true">1s</button>
+                    <button class="segment-button" type="button" data-live-interval="2" aria-pressed="false">2s</button>
+                  </div>
+
+                  <div class="live-control-actions">
+                    <button class="button button-secondary" id="ping-once-button" type="button">
+                      <span>Ping once</span>
+                    </button>
+                    <button class="button button-primary" id="live-watch-start" type="button">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-ping"></use></svg>
+                      <span>Start</span>
+                    </button>
+                    <button class="button button-primary" id="live-watch-stop" type="button" hidden>
+                      <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+                      <span>Stop</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="live-stat-strip" aria-label="Live ping statistics">
+                  <div class="live-stat-cell">
+                    <span class="live-stat-label">Avg</span>
+                    <div class="live-stat-value"><strong id="live-average">—</strong><span>ms</span></div>
+                  </div>
+                  <div class="live-stat-cell">
+                    <span class="live-stat-label">Max</span>
+                    <div class="live-stat-value"><strong id="live-maximum">—</strong><span>ms</span></div>
+                  </div>
+                  <div class="live-stat-cell">
+                    <span class="live-stat-label">Min</span>
+                    <div class="live-stat-value"><strong id="live-minimum">—</strong><span>ms</span></div>
+                  </div>
+                  <div class="live-stat-cell">
+                    <span class="live-stat-label">Loss</span>
+                    <div class="live-stat-value"><strong id="live-loss">—</strong><span>%</span></div>
+                  </div>
+                </div>
+
+                <div class="live-chart-well" id="live-chart" role="group" aria-label="Empty Live Watch chart axes. No samples yet."></div>
+
+                <div class="ping-once-section" id="ping-once-section" hidden>
+                  <div class="ping-once-header">
+                    <span>One-off Ping Test results</span>
+                    <button class="text-button" id="ping-once-clear" type="button">Clear</button>
+                  </div>
+                  <div class="ping-once-table-wrap">
+                    <table class="ping-once-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Host</th>
+                          <th scope="col">IP</th>
+                          <th scope="col">Avg</th>
+                          <th scope="col">Max</th>
+                          <th scope="col">Loss</th>
+                          <th scope="col">Status</th>
+                          <th scope="col">Checked</th>
+                        </tr>
+                      </thead>
+                      <tbody id="ping-once-rows"></tbody>
+                    </table>
+                  </div>
+                </div>
+                </section>
+              </div>
+
+              <section class="card troubleshoot-card" id="troubleshoot-card" aria-labelledby="troubleshoot-title">
                 <div class="card-heading">
                   <div>
                     <h3 id="troubleshoot-title">Connection check</h3>

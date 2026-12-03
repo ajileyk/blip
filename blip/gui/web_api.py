@@ -29,7 +29,7 @@ from blip.core.scanner import (
     ping_metrics,
     scan_ports,
 )
-from blip.core.troubleshooter import run_quick_troubleshoot
+from blip.core.troubleshooter import get_default_gateway, run_quick_troubleshoot
 from blip.database.db_manager import DatabaseManager
 from blip.gui.copy import BUTTONS, HELP_ITEMS, HELP_MODAL_INTRO, HELP_MODAL_TITLE, TECHNICAL_HELP
 from blip.reporting.report_generator import (
@@ -485,6 +485,8 @@ class _ApiController:
             "radar_axes": radar_axes,
             "radar_details": radar_details,
             "network_info": network_info,
+            "gateway_ip": str(network_info.get("gateway_ip") or ""),
+            "network_cidr": str(network_info.get("network_cidr") or network_info.get("subnet") or ""),
             "insights": build_insights(devices),
         }
 
@@ -495,6 +497,7 @@ class _ApiController:
             info = {
                 "ip_address": str(self._network_info.get("ip_address") or ""),
                 "subnet": str(self._network_info.get("subnet") or ""),
+                "gateway_ip": str(self._network_info.get("gateway_ip") or ""),
             }
         else:
             try:
@@ -503,14 +506,34 @@ class _ApiController:
                     "ip_address": detected.ip_address,
                     "subnet": detected.subnet,
                     "interface": detected.interface,
+                    "gateway_ip": "",
                 }
                 self._network_info = dict(info)
             except (OSError, RuntimeError, ValueError):
-                info = {"ip_address": "", "subnet": ""}
+                info = {"ip_address": "", "subnet": "", "gateway_ip": ""}
         if scan:
             scan_subnet = str(scan.get("subnet") or scan.get("network") or "")
             if scan_subnet and not info.get("subnet"):
                 info["subnet"] = scan_subnet
+            if not info.get("gateway_ip") and isinstance(scan.get("devices"), list):
+                for dev in scan["devices"]:
+                    if (
+                        isinstance(dev, dict)
+                        and str(dev.get("device_role") or "").strip().lower() == "main router"
+                        and dev.get("ip_address")
+                    ):
+                        info["gateway_ip"] = str(dev["ip_address"])
+                        break
+        if not info.get("gateway_ip"):
+            try:
+                gateway = get_default_gateway()
+                if gateway:
+                    info["gateway_ip"] = str(gateway)
+                    if self._network_info:
+                        self._network_info["gateway_ip"] = str(gateway)
+            except (OSError, RuntimeError, ValueError):
+                pass
+        info["network_cidr"] = info.get("subnet", "")
         return info
 
     def get_initial_state(self) -> dict[str, object]:
@@ -567,13 +590,20 @@ class _ApiController:
         started = time.perf_counter()
         try:
             network = get_local_network_info()
+            gateway = get_default_gateway() or ""
             self._network_info = {
                 "ip_address": network.ip_address,
                 "subnet": network.subnet,
+                "gateway_ip": gateway,
             }
             self._emit(
                 "blip:scan-started",
-                {"subnet": network.subnet, "ip_address": network.ip_address},
+                {
+                    "subnet": network.subnet,
+                    "network_cidr": network.subnet,
+                    "ip_address": network.ip_address,
+                    "gateway_ip": gateway,
+                },
             )
 
             def progress(completed: int, total: int, active: int) -> None:
@@ -716,12 +746,18 @@ class _ApiController:
             raise ValueError("Live Watch is restricted to private IPv4 addresses.")
         return str(address)
 
-    def start_live_watch(self, target: str) -> dict[str, object]:
-        """Start a 1.2-second rolling ping monitor for a private LAN target."""
+    def start_live_watch(
+        self, target: str, interval_sec: float = 1.0
+    ) -> dict[str, object]:
+        """Start a rolling ping monitor (1s or 2s interval) for a private LAN target."""
         try:
             address = self._private_target(target)
         except ValueError as exc:
             return {"status": "error", "message": str(exc)}
+        parsed_interval = _number(interval_sec)
+        resolved_interval = (
+            2.0 if parsed_interval is not None and parsed_interval >= 1.5 else 1.0
+        )
         with self._lock:
             if self._closed:
                 return {"status": "closed"}
@@ -731,7 +767,7 @@ class _ApiController:
             self._live_watch_stop = stop_event
             worker = threading.Thread(
                 target=self._live_watch_worker,
-                args=(address, stop_event),
+                args=(address, stop_event, resolved_interval),
                 name="blip-live-watch",
                 daemon=True,
             )
@@ -743,9 +779,11 @@ class _ApiController:
         self,
         address: str,
         stop_event: threading.Event,
+        interval_sec: float = 1.0,
     ) -> None:
-        samples: deque[float | None] = deque(maxlen=30)
-        maximums: deque[float | None] = deque(maxlen=30)
+        samples: deque[float | None] = deque(maxlen=90)
+        maximums: deque[float | None] = deque(maxlen=90)
+        timestamps: deque[str] = deque(maxlen=90)
         while not stop_event.is_set():
             cycle_started = time.monotonic()
             try:
@@ -766,25 +804,64 @@ class _ApiController:
                 if reachable
                 else None
             )
+            timestamps.append(datetime.now(timezone.utc).isoformat())
             valid = [sample for sample in samples if sample is not None]
             valid_maximums = [sample for sample in maximums if sample is not None]
+            avg_ms = round(sum(valid) / len(valid), 2) if valid else None
+            max_ms = round(max(valid_maximums), 2) if valid_maximums else None
+            min_ms = round(min(valid), 2) if valid else None
+            loss_pct = round(
+                sum(sample is None for sample in samples) / len(samples) * 100,
+                2,
+            )
             self._emit(
                 "blip:live-watch-tick",
                 {
                     "target": address,
+                    "interval_sec": interval_sec,
                     "sample": samples[-1],
                     "samples": list(samples),
-                    "average_latency_ms": round(sum(valid) / len(valid), 2) if valid else None,
-                    "max_latency_ms": (
-                        round(max(valid_maximums), 2) if valid_maximums else None
-                    ),
-                    "packet_loss_pct": round(
-                        sum(sample is None for sample in samples) / len(samples) * 100,
-                        2,
-                    ),
+                    "timestamps": list(timestamps),
+                    "average_latency_ms": avg_ms,
+                    "avg_ms": avg_ms,
+                    "max_latency_ms": max_ms,
+                    "max_ms": max_ms,
+                    "min_latency_ms": min_ms,
+                    "min_ms": min_ms,
+                    "packet_loss_pct": loss_pct,
+                    "loss_pct": loss_pct,
                 },
             )
-            stop_event.wait(max(0.0, 1.2 - (time.monotonic() - cycle_started)))
+            stop_event.wait(max(0.0, interval_sec - (time.monotonic() - cycle_started)))
+
+    def ping_single_device(self, ip: str) -> dict[str, object]:
+        """Run a one-off multi-ping check against a private IPv4 address."""
+        with self._lock:
+            if self._closed:
+                return {"status": "closed"}
+        try:
+            address = self._private_target(ip)
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+        try:
+            result = ping_metrics(address, count=4)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.exception("Single-device ping failed for %s.", address)
+            return {"status": "error", "message": str(exc)}
+        avg_ms = _metric_value(result, "avg_latency_ms", "avg_latency")
+        max_ms = _metric_value(result, "max_latency_ms", "max_latency")
+        loss_pct = _metric_value(result, "packet_loss_pct", "packet_loss")
+        resolved_loss = 100.0 if loss_pct is None and avg_ms is None else (loss_pct or 0.0)
+        host_status = classify_status(avg_ms, resolved_loss)
+        return {
+            "status": "ok",
+            "ip_address": address,
+            "avg_latency_ms": avg_ms,
+            "max_latency_ms": max_ms,
+            "packet_loss_pct": resolved_loss,
+            "host_status": host_status,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
     def stop_live_watch(self) -> dict[str, object]:
         """Stop the active Live Watch loop."""
@@ -1000,10 +1077,12 @@ class BlipWebApi:
             else {"status": "closed"}
         )
 
-    def start_live_watch(self, target: str) -> dict[str, object]:
+    def start_live_watch(
+        self, target: str, interval_sec: float = 1.0
+    ) -> dict[str, object]:
         controller = _controller_for(self)
         return (
-            controller.start_live_watch(target)
+            controller.start_live_watch(target, interval_sec=interval_sec)
             if controller
             else {"status": "closed"}
         )
@@ -1011,6 +1090,10 @@ class BlipWebApi:
     def stop_live_watch(self) -> dict[str, object]:
         controller = _controller_for(self)
         return controller.stop_live_watch() if controller else {"status": "closed"}
+
+    def ping_single_device(self, ip: str) -> dict[str, object]:
+        controller = _controller_for(self)
+        return controller.ping_single_device(ip) if controller else {"status": "closed"}
 
     def scan_device_ports(self, ip: str) -> dict[str, object]:
         controller = _controller_for(self)

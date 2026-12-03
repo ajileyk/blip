@@ -87,6 +87,13 @@
   let sortKey = "ip_address";
   let sortDirection = "asc";
   let liveWatchRunning = false;
+  let liveWatchInterval = 1;
+  let liveHistory = [];
+  let liveAlertDismissed = false;
+  let pingOnceResults = [];
+  let liveChartObserver = null;
+  let lastLiveChartWidth = 0;
+  let lastLiveChartHeight = 0;
   let pendingNicknameDevice = null;
   let lastFocusedNicknameTrigger = null;
   let lastFocusedHelpTrigger = null;
@@ -331,7 +338,9 @@
     glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
     insights = Array.isArray(state.insights) ? state.insights : [];
     radarDetails = state.radar_details && typeof state.radar_details === "object" ? state.radar_details : {};
-    networkInfo = state.network_info && typeof state.network_info === "object" ? state.network_info : {};
+    networkInfo = state.network_info && typeof state.network_info === "object" ? { ...state.network_info } : {};
+    if (state.gateway_ip && !networkInfo.gateway_ip) networkInfo.gateway_ip = state.gateway_ip;
+    if (state.network_cidr && !networkInfo.subnet) networkInfo.subnet = state.network_cidr;
     renderSharedCopy();
     renderAll(state.radar_axes || {});
   }
@@ -388,7 +397,7 @@
   function renderHeader() {
     setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "ok");
     const activeIp = (networkInfo && networkInfo.ip_address) || "—";
-    const activeSubnet = (networkInfo && networkInfo.subnet)
+    const activeSubnet = (networkInfo && (networkInfo.network_cidr || networkInfo.subnet))
       || (latestScan && (latestScan.subnet || latestScan.network))
       || "—";
     const routerDevice = devices.find(
@@ -904,6 +913,7 @@
     const mainContent = document.getElementById("main-content");
     if (mainContent) mainContent.scrollTop = 0;
     if (name === "devices") requestAnimationFrame(refreshDeviceTruncationTooltips);
+    if (name === "ping-test") requestAnimationFrame(() => renderLiveChart());
   }
 
   function sortFieldValue(device, key) {
@@ -1173,6 +1183,7 @@
 
   function populateDeviceSelect(id, placeholder, preferRouter = false) {
     const select = document.getElementById(id);
+    if (!select) return;
     const current = select.value;
     const mainRouter = preferRouter
       ? devices.find((device) => String(device.device_role || "").toLowerCase() === "main router" && device.ip_address)
@@ -1182,25 +1193,41 @@
       ? [mainRouter, ...devices.filter((device) => device !== mainRouter)]
       : devices;
     select.replaceChildren(new Option(placeholder, ""));
+    let hasMainRouterOption = false;
     orderedDevices.forEach((device) => {
       if (device.ip_address) {
         const nicknameText = device.nickname ? String(device.nickname).trim() : "";
         const hostnameText = device.hostname && device.hostname !== "Unknown" ? String(device.hostname).trim() : "";
         const vendorText = device.vendor && device.vendor !== "Unknown Vendor" ? String(device.vendor).trim() : "";
         const roleText = device.device_role ? String(device.device_role).trim() : "";
-        const name = nicknameText
-          || hostnameText
-          || vendorText
-          || (device === mainRouter ? roleText : "")
-          || roleText
-          || device.ip_address;
-        select.add(new Option(`${name} · ${device.ip_address}`, device.ip_address));
+        const isRouter = device === mainRouter;
+        const rawName = nicknameText || hostnameText || vendorText || roleText || device.ip_address;
+        let label = `${rawName} · ${device.ip_address}`;
+        if (preferRouter && isRouter) {
+          hasMainRouterOption = true;
+          label = rawName.toLowerCase() === "main router" || rawName === device.ip_address
+            ? `Main Router · ${device.ip_address}`
+            : `Main Router · ${rawName} (${device.ip_address})`;
+        }
+        select.add(new Option(label, device.ip_address));
       }
     });
+    const fallbackGateway = preferRouter && !hasMainRouterOption && networkInfo && networkInfo.gateway_ip
+      ? String(networkInfo.gateway_ip).trim()
+      : "";
+    if (fallbackGateway) {
+      select.add(new Option(`Main Router · ${fallbackGateway}`, fallbackGateway), 1);
+      hasMainRouterOption = true;
+    }
     if (current && Array.from(select.options).some((option) => option.value === current)) {
       select.value = current;
     } else if (mainRouter && mainRouter.ip_address) {
       select.value = mainRouter.ip_address;
+    } else if (fallbackGateway) {
+      select.value = fallbackGateway;
+    }
+    if (id === "live-watch-target" && !liveHistory.length) {
+      renderLiveChart();
     }
   }
 
@@ -1635,6 +1662,10 @@
 
   async function runTroubleshoot() {
     const button = document.getElementById("troubleshoot-button");
+    const card = document.getElementById("troubleshoot-card");
+    if (card && typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
     button.disabled = true;
     setResultPanel("Checking your adapter, router, and internet connection…", []);
     try {
@@ -1710,21 +1741,82 @@
     }
   }
 
+  function selectedLiveHostLabel() {
+    const select = document.getElementById("live-watch-target");
+    if (!select || !select.value) return "";
+    const option = select.options[select.selectedIndex];
+    return option ? option.textContent : select.value;
+  }
+
+  function updateLiveWatchAlert(tick) {
+    const alert = document.getElementById("live-watch-alert");
+    if (!alert) return;
+    if (!tick || liveAlertDismissed) {
+      alert.hidden = true;
+      return;
+    }
+    const avg = number(tick.average_latency_ms ?? tick.avg_ms);
+    const sample = number(tick.sample);
+    const loss = number(tick.packet_loss_pct ?? tick.loss_pct) || 0;
+    const sampleTimedOut = tick.sample === null && liveHistory.length > 0;
+    const highLoss = loss >= 5 || sampleTimedOut;
+    const highLatency = (avg !== null && avg >= 100) || (sample !== null && sample >= 100);
+    if (!highLoss && !highLatency) {
+      alert.hidden = true;
+      return;
+    }
+    alert.className = `alert-banner live-watch-alert ${highLoss ? "alert-bad" : ""}`.trim();
+    alert.hidden = false;
+    const iconBox = alert.querySelector(".alert-icon");
+    if (iconBox) iconBox.innerHTML = icon(highLoss ? "x-circle" : "alert-triangle");
+    if (highLoss) {
+      setText("live-watch-alert-title", sampleTimedOut ? "Ping request timed out" : "Packet loss detected on live watch");
+      setText(
+        "live-watch-alert-message",
+        `${tick.target || "Selected host"} dropped ${formatNumber(loss)}% of recent checks.`,
+      );
+    } else {
+      setText("live-watch-alert-title", "Elevated response latency");
+      setText(
+        "live-watch-alert-message",
+        `Recent responses from ${tick.target || "selected host"} reached ${formatNumber(sample ?? avg)} ms (over 100 ms threshold).`,
+      );
+    }
+  }
+
   async function startLiveWatch() {
     const target = document.getElementById("live-watch-target").value;
     if (!target) {
-      showActionStatus("Choose a scanned device before starting Live Watch.", "warn");
+      openAlertDialog({
+        title: "Choose a host to monitor",
+        message: "Select a discovered device or your Main Router before starting Live Watch.",
+        tone: "warn",
+        confirmLabel: "OK",
+      });
       return;
     }
+    liveAlertDismissed = false;
+    updateLiveWatchAlert(null);
+    liveHistory = [];
+    setText("live-average", "—");
+    setText("live-maximum", "—");
+    setText("live-minimum", "—");
+    setText("live-loss", "—");
+    renderLiveChart();
     try {
-      const result = await getBridge().start_live_watch(target);
+      const result = await getBridge().start_live_watch(target, liveWatchInterval);
       if (!result || !["started", "already_running"].includes(result.status)) {
         throw new Error(result && result.message || "Live Watch could not start.");
       }
       setLiveWatchState(true, result.target || target);
     } catch (error) {
       setPill(document.getElementById("live-watch-state"), "Not running", "bad");
-      showActionStatus(error.message, "bad");
+      openAlertDialog({
+        title: "Could not start Live Watch",
+        message: error.message || "Unable to ping the selected local host.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
     }
   }
 
@@ -1734,8 +1826,97 @@
       if (result && result.status === "error") throw new Error(result.message || "Live Watch could not stop.");
       setLiveWatchState(false);
     } catch (error) {
-      showActionStatus(error.message, "bad");
+      openAlertDialog({
+        title: "Could not stop Live Watch",
+        message: error.message || "Live Watch did not stop cleanly.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
     }
+  }
+
+  async function pingOnce() {
+    const target = document.getElementById("live-watch-target").value;
+    if (!target) {
+      openAlertDialog({
+        title: "Choose a host to ping",
+        message: "Select a discovered device or your Main Router before running Ping once.",
+        tone: "warn",
+        confirmLabel: "OK",
+      });
+      return;
+    }
+    const button = document.getElementById("ping-once-button");
+    const previousLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = "Pinging…";
+    try {
+      const result = await getBridge().ping_single_device(target);
+      if (!result || result.status !== "ok") {
+        throw new Error(result && result.message || "Ping check failed.");
+      }
+      const entry = {
+        host: deviceName(result.ip_address || target),
+        ip: result.ip_address || target,
+        avg: number(result.avg_latency_ms),
+        max: number(result.max_latency_ms),
+        loss: number(result.packet_loss_pct) ?? 0,
+        status: String(result.host_status || "Healthy"),
+        timestamp: result.timestamp || new Date().toISOString(),
+      };
+      pingOnceResults = [entry, ...pingOnceResults].slice(0, 12);
+      renderPingOnceTable();
+    } catch (error) {
+      openAlertDialog({
+        title: "Ping test failed",
+        message: error.message || "The host could not be reached.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
+    } finally {
+      button.disabled = false;
+      button.textContent = previousLabel || "Ping once";
+    }
+  }
+
+  function renderPingOnceTable() {
+    const section = document.getElementById("ping-once-section");
+    const tbody = document.getElementById("ping-once-rows");
+    if (!section || !tbody) return;
+    section.hidden = pingOnceResults.length === 0;
+    tbody.replaceChildren();
+    pingOnceResults.forEach((entry) => {
+      const row = document.createElement("tr");
+      const hostCell = document.createElement("td");
+      hostCell.textContent = entry.host;
+      const ipCell = document.createElement("td");
+      ipCell.textContent = entry.ip;
+      const avgCell = document.createElement("td");
+      avgCell.textContent = entry.avg === null ? "—" : `${formatNumber(entry.avg)} ms`;
+      const maxCell = document.createElement("td");
+      maxCell.textContent = entry.max === null ? "—" : `${formatNumber(entry.max)} ms`;
+      const lossCell = document.createElement("td");
+      lossCell.textContent = `${formatNumber(entry.loss)}%`;
+      const statusCell = document.createElement("td");
+      const pill = document.createElement("span");
+      setPill(pill, entry.status, statusStyle(entry.status).tone);
+      statusCell.append(pill);
+      const timeCell = document.createElement("td");
+      timeCell.textContent = formatShortTime(entry.timestamp);
+      row.append(hostCell, ipCell, avgCell, maxCell, lossCell, statusCell, timeCell);
+      tbody.append(row);
+    });
+  }
+
+  function formatShortTime(isoString) {
+    if (!isoString) return "";
+    const parsed = new Date(isoString);
+    if (Number.isNaN(parsed.getTime())) return String(isoString);
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(parsed);
   }
 
   function setLiveWatchState(running, target) {
@@ -1743,81 +1924,181 @@
     document.getElementById("live-watch-start").hidden = running;
     document.getElementById("live-watch-stop").hidden = !running;
     document.getElementById("live-watch-target").disabled = running;
-    setPill(document.getElementById("live-watch-state"), running ? `Watching ${target}` : "Not running", running ? "ok" : "neutral");
+    setPill(
+      document.getElementById("live-watch-state"),
+      running ? `Watching ${target} (${liveWatchInterval}s)` : "Not running",
+      running ? "ok" : "neutral",
+    );
   }
 
   function renderLiveTick(tick) {
-    setText("live-average", formatNumber(tick.average_latency_ms));
-    setText("live-maximum", formatNumber(tick.max_latency_ms));
-    setText("live-loss", formatNumber(tick.packet_loss_pct));
+    const rawSamples = Array.isArray(tick.samples) ? tick.samples : [tick.sample];
+    const slicedSamples = rawSamples.slice(-90);
+    const rawTimes = Array.isArray(tick.timestamps) ? tick.timestamps : [];
+    const slicedTimes = rawTimes.slice(-slicedSamples.length);
+    const nowIso = new Date().toISOString();
+    liveHistory = slicedSamples.map((val, idx) => ({
+      latency_ms: number(val),
+      timestamp: slicedTimes[idx] || nowIso,
+    }));
+    const valid = liveHistory.map((item) => item.latency_ms).filter((val) => val !== null);
+    const avgVal = number(tick.average_latency_ms ?? tick.avg_ms);
+    const maxVal = number(tick.max_latency_ms ?? tick.max_ms);
+    const minVal = number(tick.min_latency_ms ?? tick.min_ms) ?? (valid.length ? Math.min(...valid) : null);
+    const lossVal = number(tick.packet_loss_pct ?? tick.loss_pct);
+
+    setText("live-average", formatNumber(avgVal));
+    setText("live-maximum", formatNumber(maxVal));
+    setText("live-minimum", formatNumber(minVal));
+    setText("live-loss", formatNumber(lossVal));
+
     if (liveWatchRunning) {
-      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"}`, "ok");
+      const intervalLabel = tick.interval_sec ? `${Math.round(Number(tick.interval_sec))}s` : `${liveWatchInterval}s`;
+      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"} (${intervalLabel})`, "ok");
     }
-    renderLiveChart(Array.isArray(tick.samples) ? tick.samples : [tick.sample]);
+    updateLiveWatchAlert(tick);
+    renderLiveChart();
   }
 
-  function renderLiveChart(samples) {
+  function livePointColor(value) {
+    if (value === null || value === undefined) return "var(--bad-solid)";
+    if (value >= 100) return "var(--warn-solid)";
+    return "var(--ok-solid)";
+  }
+
+  function renderLiveChart() {
     const target = document.getElementById("live-chart");
-    const values = (Array.isArray(samples) ? samples : []).slice(-30).map(number);
-    const width = 600;
-    const height = 232;
-    const left = 54;
-    const right = 588;
-    const top = 18;
-    const bottom = 190;
+    if (!target) return;
+    const rawWidth = target.clientWidth;
+    const rawHeight = target.clientHeight;
+    if (rawWidth <= 0 || rawHeight <= 0) return;
+    const width = Math.max(260, Math.floor(rawWidth));
+    const height = Math.max(180, Math.floor(rawHeight));
+    lastLiveChartWidth = rawWidth;
+    lastLiveChartHeight = rawHeight;
+    const left = 52;
+    const right = width - 16;
+    const top = 16;
+    const bottom = height - 26;
+    const plotWidth = Math.max(60, right - left);
+    const capacity = clamp(Math.floor(plotWidth / 14), 12, 90);
+
+    const visibleEntries = liveHistory.slice(-capacity);
+    const values = visibleEntries.map((item) => item.latency_ms);
     const validValues = values.filter((value) => value !== null);
     const highest = Math.max(100, ...validValues);
     const tickSize = highest <= 200 ? 50 : Math.ceil(highest / 4 / 50) * 50;
     const axisMax = Math.max(150, Math.ceil(highest / tickSize) * tickSize);
-    const xAt = (index) => values.length <= 1
-      ? left + (right - left) / 2
-      : left + index * (right - left) / (values.length - 1);
+
+    const xAt = (index) => visibleEntries.length <= 1
+      ? left + plotWidth / 2
+      : left + (index * plotWidth) / (visibleEntries.length - 1);
     const yAt = (value) => bottom - clamp(value / axisMax, 0, 1) * (bottom - top);
+
     const ticks = [];
     for (let value = 0; value <= axisMax; value += tickSize) ticks.push(value);
     const grid = ticks.map((value) => {
       const y = yAt(value);
-      return `<line x1="${left}" y1="${y.toFixed(1)}" x2="${right}" y2="${y.toFixed(1)}" stroke="var(--hairline)"></line><text x="${left - 8}" y="${y.toFixed(1)}" fill="var(--text-muted)" font-size="11" text-anchor="end" dominant-baseline="middle">${value} ms</text>`;
+      return `<line x1="${left}" y1="${y.toFixed(1)}" x2="${right}" y2="${y.toFixed(1)}" stroke="var(--hairline)" stroke-width="1"></line><text x="${left - 8}" y="${y.toFixed(1)}" fill="var(--text-tertiary)" font-size="11" text-anchor="end" dominant-baseline="middle">${value} ms</text>`;
     }).join("");
+
     const thresholdY = yAt(100);
-    const segments = [];
-    let segment = [];
-    const validPoints = [];
-    values.forEach((value, index) => {
-      if (value === null) {
-        if (segment.length) segments.push(segment);
-        segment = [];
-      } else {
-        const point = { x: xAt(index), y: yAt(value), value };
-        segment.push(point);
-        validPoints.push(point);
+    const thresholdLine = `<line x1="${left}" y1="${thresholdY.toFixed(1)}" x2="${right}" y2="${thresholdY.toFixed(1)}" stroke="var(--warn-solid)" stroke-opacity="0.75" stroke-width="1.25" stroke-dasharray="5 4"></line><text x="${right}" y="${Math.max(top + 10, thresholdY - 6).toFixed(1)}" fill="var(--warn-fg)" font-size="10" font-weight="600" text-anchor="end">100 ms threshold</text>`;
+
+    const points = visibleEntries.map((entry, index) => ({
+      index,
+      x: xAt(index),
+      y: entry.latency_ms === null ? bottom : yAt(entry.latency_ms),
+      value: entry.latency_ms,
+      timestamp: entry.timestamp,
+      color: livePointColor(entry.latency_ms),
+    }));
+
+    const lineSegments = [];
+    for (let i = 1; i < points.length; i += 1) {
+      const prev = points[i - 1];
+      const curr = points[i];
+      if (prev.value !== null && curr.value !== null) {
+        const segColor = prev.value >= 100 || curr.value >= 100 ? "var(--warn-solid)" : "var(--ok-solid)";
+        lineSegments.push(
+          `<line x1="${prev.x.toFixed(1)}" y1="${prev.y.toFixed(1)}" x2="${curr.x.toFixed(1)}" y2="${curr.y.toFixed(1)}" stroke="${segColor}" stroke-width="2" stroke-linecap="round"></line>`,
+        );
       }
-    });
-    if (segment.length) segments.push(segment);
-    const areaPaths = segments.filter((points) => points.length > 1).map((points) => {
-      const line = smoothPath(points);
-      const first = points[0];
-      const last = points[points.length - 1];
-      return `<path d="${line} L ${last.x.toFixed(1)} ${bottom} L ${first.x.toFixed(1)} ${bottom} Z" fill="url(#live-watch-gradient)"></path>`;
+    }
+
+    const pointMarkers = points.map((pt) => {
+      if (pt.value === null) {
+        return `<path d="M ${(pt.x - 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(pt.x + 4).toFixed(1)} ${(bottom + 4).toFixed(1)} M ${(pt.x + 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(pt.x - 4).toFixed(1)} ${(bottom + 4).toFixed(1)}" stroke="var(--bad-solid)" stroke-width="2" stroke-linecap="round"></path>`;
+      }
+      return `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3" fill="${pt.color}" stroke="var(--card-inset)" stroke-width="1"></circle>`;
     }).join("");
-    const linePaths = segments.map((points) =>
-      `<path d="${smoothPath(points)}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>`
-    ).join("");
-    const timeoutMarkers = values.map((value, index) => value === null
-      ? `<path d="M ${(xAt(index) - 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) + 4).toFixed(1)} ${(bottom + 4).toFixed(1)} M ${(xAt(index) + 4).toFixed(1)} ${(bottom - 4).toFixed(1)} L ${(xAt(index) - 4).toFixed(1)} ${(bottom + 4).toFixed(1)}" stroke="var(--bad-solid)" stroke-width="2.5" stroke-linecap="round"><title>Timed out</title></path>`
-      : ""
-    ).join("");
+
+    const validPoints = points.filter((pt) => pt.value !== null);
     const newest = validPoints.length ? validPoints[validPoints.length - 1] : null;
-    const newestMarker = newest
-      ? `<circle cx="${newest.x.toFixed(1)}" cy="${newest.y.toFixed(1)}" r="4.5" fill="var(--primary)" stroke="var(--card)" stroke-width="2"><title>${formatNumber(newest.value)} ms</title></circle>`
+    const newestHalo = newest
+      ? `<circle cx="${newest.x.toFixed(1)}" cy="${newest.y.toFixed(1)}" r="5" fill="${newest.color}" fill-opacity="0.22"></circle>`
       : "";
-    const emptyHint = values.length
+
+    const startLabel = visibleEntries.length ? formatShortTime(visibleEntries[0].timestamp) || "Older" : "Older";
+    const endLabel = visibleEntries.length ? formatShortTime(visibleEntries[visibleEntries.length - 1].timestamp) || "Latest" : "Latest";
+
+    const hostLabel = selectedLiveHostLabel();
+    const emptyText = hostLabel
+      ? `Ready to monitor ${hostLabel} — press Start or Ping once`
+      : "Select a device above to start monitoring";
+    const emptyHint = visibleEntries.length
       ? ""
-      : `<div class="live-chart-empty-hint"><span>Select a device and press Start to stream live latency</span></div>`;
-    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="live-chart-title"><title id="live-chart-title">Recent Live Watch response times, up to 30 samples</title><defs><linearGradient id="live-watch-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".24"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".015"></stop></linearGradient></defs>${grid}${areaPaths}${linePaths}<line x1="${left}" y1="${thresholdY.toFixed(1)}" x2="${right}" y2="${thresholdY.toFixed(1)}" stroke="var(--warn-solid)" stroke-width="1.5" stroke-dasharray="6 5"></line>${timeoutMarkers}${newestMarker}<text x="${left}" y="${height - 4}" fill="var(--text-muted)" font-size="11">Older</text><text x="${right}" y="${height - 4}" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg>${emptyHint}`;
-    target.setAttribute("aria-label", values.length
-      ? "Rolling chart of up to 30 local response-time samples"
-      : "Empty Live Watch chart axes. No samples yet.");
+      : `<div class="live-chart-empty-hint"><span>${escapeHtml(emptyText)}</span></div>`;
+
+    target.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="live-chart-title"><title id="live-chart-title">Recent Live Watch response times</title>${grid}${thresholdLine}${lineSegments.join("")}${newestHalo}${pointMarkers}<line class="live-chart-crosshair" x1="0" y1="${top}" x2="0" y2="${bottom}" stroke="var(--text-tertiary)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"></line><circle class="live-chart-focus-dot" cx="0" cy="0" r="4.5" fill="var(--primary)" stroke="var(--card)" stroke-width="2" visibility="hidden"></circle><text x="${left}" y="${height - 8}" fill="var(--text-tertiary)" font-size="11">${escapeHtml(startLabel)}</text><text x="${right}" y="${height - 8}" fill="var(--text-tertiary)" font-size="11" text-anchor="end">${escapeHtml(endLabel)}</text></svg>${emptyHint}<div class="live-chart-readout" hidden></div>`;
+
+    target.setAttribute(
+      "aria-label",
+      visibleEntries.length
+        ? `Rolling chart of ${visibleEntries.length} recent response-time samples`
+        : emptyText,
+    );
+
+    const svg = target.querySelector("svg");
+    const crosshair = target.querySelector(".live-chart-crosshair");
+    const focusDot = target.querySelector(".live-chart-focus-dot");
+    const readout = target.querySelector(".live-chart-readout");
+    if (svg && points.length) {
+      svg.addEventListener("mousemove", (event) => {
+        const svgRect = svg.getBoundingClientRect();
+        const relX = event.clientX - svgRect.left;
+        let nearest = points[0];
+        let bestDist = Math.abs(relX - nearest.x);
+        for (let i = 1; i < points.length; i += 1) {
+          const dist = Math.abs(relX - points[i].x);
+          if (dist < bestDist) {
+            bestDist = dist;
+            nearest = points[i];
+          }
+        }
+        crosshair.setAttribute("x1", nearest.x.toFixed(1));
+        crosshair.setAttribute("x2", nearest.x.toFixed(1));
+        crosshair.setAttribute("visibility", "visible");
+        focusDot.setAttribute("cx", nearest.x.toFixed(1));
+        focusDot.setAttribute("cy", nearest.y.toFixed(1));
+        focusDot.setAttribute("fill", nearest.color);
+        focusDot.setAttribute("visibility", "visible");
+
+        const timeLabel = formatShortTime(nearest.timestamp) || "Sample";
+        const valLabel = nearest.value === null ? "Timed out" : `${formatNumber(nearest.value)} ms`;
+        readout.textContent = `${valLabel} · ${timeLabel}`;
+        readout.hidden = false;
+        const tipWidth = readout.offsetWidth || 110;
+        const tipLeft = clamp(nearest.x - tipWidth / 2, 8, Math.max(8, width - tipWidth - 8));
+        const tipTop = clamp(nearest.y - 32, 6, Math.max(6, bottom - 28));
+        readout.style.transform = `translate(${Math.round(tipLeft)}px, ${Math.round(tipTop)}px)`;
+      });
+      svg.addEventListener("mouseleave", () => {
+        crosshair.setAttribute("visibility", "hidden");
+        focusDot.setAttribute("visibility", "hidden");
+        readout.hidden = true;
+      });
+    }
   }
 
   async function exportReport(format) {
@@ -1918,7 +2199,7 @@
   }
 
   function setup() {
-    renderLiveChart([]);
+    renderLiveChart();
     renderScore();
     renderSummaryMetrics();
     renderReadiness();
@@ -1980,6 +2261,45 @@
     });
     document.getElementById("live-watch-start").addEventListener("click", startLiveWatch);
     document.getElementById("live-watch-stop").addEventListener("click", stopLiveWatch);
+    document.getElementById("ping-once-button")?.addEventListener("click", pingOnce);
+    document.getElementById("ping-once-clear")?.addEventListener("click", () => {
+      pingOnceResults = [];
+      renderPingOnceTable();
+    });
+    document.getElementById("live-watch-target")?.addEventListener("change", () => {
+      if (!liveHistory.length) renderLiveChart();
+    });
+    document.querySelector("[data-dismiss-live-alert]")?.addEventListener("click", () => {
+      liveAlertDismissed = true;
+      document.getElementById("live-watch-alert").hidden = true;
+    });
+    document.querySelectorAll("[data-live-interval]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const nextInterval = Number(button.dataset.liveInterval) === 2 ? 2 : 1;
+        if (nextInterval === liveWatchInterval) return;
+        liveWatchInterval = nextInterval;
+        document.querySelectorAll("[data-live-interval]").forEach((segment) => {
+          const active = segment === button;
+          segment.classList.toggle("is-active", active);
+          segment.setAttribute("aria-pressed", String(active));
+        });
+        if (liveWatchRunning) {
+          await stopLiveWatch();
+          await startLiveWatch();
+        }
+      });
+    });
+    const liveChartEl = document.getElementById("live-chart");
+    if (liveChartEl && typeof ResizeObserver === "function") {
+      liveChartObserver = new ResizeObserver(() => {
+        const w = liveChartEl.clientWidth;
+        const h = liveChartEl.clientHeight;
+        if (w > 0 && h > 0 && (w !== lastLiveChartWidth || h !== lastLiveChartHeight)) {
+          renderLiveChart();
+        }
+      });
+      liveChartObserver.observe(liveChartEl);
+    }
     document.getElementById("troubleshoot-button").addEventListener("click", runTroubleshoot);
     document.getElementById("security-check-button").addEventListener("click", () => startPortScan(document.getElementById("security-device").value));
     document.getElementById("security-device").addEventListener("change", renderSecurity);
@@ -2059,12 +2379,14 @@
 
     window.addEventListener("blip:scan-started", (event) => {
       const detail = event.detail || {};
-      if (detail.ip_address || detail.subnet) {
+      if (detail.ip_address || detail.subnet || detail.network_cidr || detail.gateway_ip) {
         networkInfo = {
           ip_address: detail.ip_address || networkInfo.ip_address || "",
-          subnet: detail.subnet || networkInfo.subnet || "",
+          subnet: detail.network_cidr || detail.subnet || networkInfo.subnet || "",
+          gateway_ip: detail.gateway_ip || networkInfo.gateway_ip || "",
         };
         renderHeader();
+        populateDeviceSelect("live-watch-target", "Select a scanned device", true);
       }
       setScanRunning(true);
     });
