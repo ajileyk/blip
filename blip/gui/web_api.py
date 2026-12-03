@@ -22,6 +22,7 @@ from blip.core.analyzer import (
     classify_status,
     flag_new_devices,
     generate_action_plan,
+    resolve_device_name,
 )
 from blip.core.scanner import (
     discover_devices,
@@ -276,32 +277,56 @@ def _evaluate_radar(
         "device_health": device_health,
         "security": security,
     }
-    dev_word = "device" if len(reachable_latencies) == 1 else "devices"
-    new_word = "new device" if new_devices == 1 else "new devices"
+    loss_summary = (
+        "0% of test messages were lost."
+        if round(avg_loss, 1) == 0.0
+        else (
+            f"{avg_loss:.0f}% of test messages were lost."
+            if avg_loss >= 1.0
+            else f"{avg_loss:.1f}% of test messages were lost."
+        )
+    )
+    security_parts: list[str] = []
+    if high_risk_ports:
+        security_parts.append(
+            f"{high_risk_ports} high-risk {'port' if high_risk_ports == 1 else 'ports'}"
+        )
+    if medium_risk_ports:
+        security_parts.append(
+            f"{medium_risk_ports} medium-risk {'port' if medium_risk_ports == 1 else 'ports'}"
+        )
+    if new_devices:
+        security_parts.append(
+            f"{new_devices} new {'device' if new_devices == 1 else 'devices'}"
+        )
     summaries = {
         "speed": (
-            f"Average latency: {avg_latency:.1f} ms across {len(reachable_latencies)} {dev_word}."
+            f"Replies average {round(avg_latency)} ms. Under 50 feels instant."
             if avg_latency is not None
             else "No reachable devices responded with latency measurements."
         ),
         "stability": (
-            f"Average spike spread: {avg_spread:.1f} ms (worst peak {worst_max:.0f} ms)."
-            if avg_spread is not None and worst_max is not None
+            (
+                f"Response times vary by up to {round(worst_spread)} ms."
+                if round(worst_spread) > 5
+                else f"All replies stayed steady within {round(worst_spread)} ms."
+            )
+            if worst_spread is not None
             else "No reachable latency stability data available."
         ),
         "packet_loss": (
-            f"Average loss: {avg_loss:.1f}% (worst {worst_loss:.1f}%)."
+            loss_summary
             if reachable_count
             else "All tested devices were unreachable (100% loss)."
         ),
         "device_health": (
-            f"{healthy_count} healthy, {slow_count} slow, {unreachable_count} unreachable."
+            f"{healthy_count} of {len(devices)} "
+            f"{'device' if len(devices) == 1 else 'devices'} responding normally."
         ),
         "security": (
-            f"{high_risk_ports} high-risk ports, {medium_risk_ports} medium-risk ports, "
-            f"{new_devices} {new_word}."
-            if high_risk_ports or medium_risk_ports or new_devices
-            else "No new devices or risky open ports detected."
+            ", ".join(security_parts).capitalize() + " found."
+            if security_parts
+            else "No risky open ports found."
         ),
     }
     details = {
@@ -430,8 +455,165 @@ class _ApiController:
             else:
                 device["nickname"] = ""
             device["device_type"] = infer_device_type(device)
+            device["display_name"] = resolve_device_name(device)
             result.append(device)
         return result
+
+    @staticmethod
+    def _count_risky_devices(devices: list[dict[str, object]]) -> int:
+        risky = 0
+        for device in devices:
+            status = str(device.get("status") or "").strip().lower()
+            ports = _normalize_ports(device.get("open_ports"))
+            advisories = analyze_open_ports(ports)
+            has_risky_port = any(
+                item.get("risk") in {"High", "Medium"} for item in advisories
+            )
+            if status in {"slow", "unreachable"} or has_risky_port:
+                risky += 1
+        return risky
+
+    @staticmethod
+    def _build_scan_comparison(
+        current_scan: dict[str, object] | None,
+        devices: list[dict[str, object]],
+        action_plan: dict[str, object],
+        previous: dict[str, object] | None,
+    ) -> dict[str, object]:
+        if current_scan is None:
+            return {
+                "has_previous": False,
+                "previous_score": None,
+                "score_delta": None,
+                "new_devices_count": 0,
+                "previous_device_count": None,
+                "current_device_count": 0,
+                "device_delta": None,
+                "previous_latency_ms": None,
+                "current_latency_ms": None,
+                "latency_delta_ms": None,
+                "previous_max_latency_ms": None,
+                "current_max_latency_ms": None,
+                "max_latency_delta_ms": None,
+                "previous_loss_pct": None,
+                "current_loss_pct": None,
+                "loss_delta_pct": None,
+                "summary_text": "No scan recorded yet.",
+            }
+        stats = calculate_statistics(devices)
+        current_score = (
+            action_plan.get("health", {}).get("score")
+            if isinstance(action_plan.get("health"), dict)
+            else current_scan.get("health_score")
+        )
+        current_latency = current_scan.get("avg_latency")
+        if current_latency is None:
+            current_latency = stats.get("average_latency_ms")
+        max_candidates = _device_values(devices, "max_latency_ms", "max_latency", "avg_latency_ms", "avg_latency", "latency_ms")
+        current_max_latency = max(max_candidates) if max_candidates else None
+        current_loss = current_scan.get("packet_loss")
+        if current_loss is None:
+            current_loss = stats.get("average_packet_loss")
+        current_device_count = len(devices)
+        new_devices_count = sum(1 for item in devices if item.get("is_new"))
+        if previous is None:
+            return {
+                "has_previous": False,
+                "previous_score": None,
+                "score_delta": None,
+                "new_devices_count": new_devices_count,
+                "previous_device_count": None,
+                "current_device_count": current_device_count,
+                "device_delta": None,
+                "previous_latency_ms": None,
+                "current_latency_ms": (
+                    int(round(float(current_latency)))
+                    if current_latency is not None
+                    else None
+                ),
+                "latency_delta_ms": None,
+                "previous_max_latency_ms": None,
+                "current_max_latency_ms": (
+                    int(round(float(current_max_latency)))
+                    if current_max_latency is not None
+                    else None
+                ),
+                "max_latency_delta_ms": None,
+                "previous_loss_pct": None,
+                "current_loss_pct": (
+                    round(float(current_loss), 1)
+                    if current_loss is not None
+                    else None
+                ),
+                "loss_delta_pct": None,
+                "summary_text": (
+                    f"First recorded scan · {new_devices_count} new "
+                    f"{'device' if new_devices_count == 1 else 'devices'}"
+                    if new_devices_count
+                    else "First recorded baseline scan."
+                ),
+            }
+        prev_score = previous.get("health_score")
+        score_delta: int | None = None
+        if current_score is not None and prev_score is not None:
+            score_delta = int(round(float(current_score))) - int(round(float(prev_score)))
+        prev_latency = previous.get("avg_latency")
+        latency_delta: int | None = None
+        if current_latency is not None and prev_latency is not None:
+            latency_delta = int(round(float(current_latency))) - int(round(float(prev_latency)))
+        prev_max_latency = previous.get("max_latency")
+        max_latency_delta: int | None = None
+        if current_max_latency is not None and prev_max_latency is not None:
+            max_latency_delta = int(round(float(current_max_latency))) - int(round(float(prev_max_latency)))
+        prev_loss = previous.get("packet_loss")
+        loss_delta: float | None = None
+        if current_loss is not None and prev_loss is not None:
+            loss_delta = round(float(current_loss) - float(prev_loss), 1)
+        prev_device_count = previous.get("device_count")
+        device_delta: int | None = None
+        if prev_device_count is not None:
+            device_delta = current_device_count - int(prev_device_count)
+        parts: list[str] = []
+        if score_delta is not None:
+            sign = "+" if score_delta > 0 else ""
+            parts.append(f"Score {sign}{score_delta}")
+        parts.append(
+            f"{new_devices_count} new {'device' if new_devices_count == 1 else 'devices'}"
+        )
+        if latency_delta is not None:
+            sign = "+" if latency_delta > 0 else ""
+            parts.append(f"{sign}{latency_delta} ms avg latency")
+        return {
+            "has_previous": True,
+            "previous_score": int(round(float(prev_score))) if prev_score is not None else None,
+            "score_delta": score_delta,
+            "new_devices_count": new_devices_count,
+            "previous_device_count": int(prev_device_count) if prev_device_count is not None else None,
+            "current_device_count": current_device_count,
+            "device_delta": device_delta,
+            "previous_latency_ms": (
+                int(round(float(prev_latency))) if prev_latency is not None else None
+            ),
+            "current_latency_ms": (
+                int(round(float(current_latency))) if current_latency is not None else None
+            ),
+            "latency_delta_ms": latency_delta,
+            "previous_max_latency_ms": (
+                int(round(float(prev_max_latency))) if prev_max_latency is not None else None
+            ),
+            "current_max_latency_ms": (
+                int(round(float(current_max_latency))) if current_max_latency is not None else None
+            ),
+            "max_latency_delta_ms": max_latency_delta,
+            "previous_loss_pct": (
+                round(float(prev_loss), 1) if prev_loss is not None else None
+            ),
+            "current_loss_pct": (
+                round(float(current_loss), 1) if current_loss is not None else None
+            ),
+            "loss_delta_pct": loss_delta,
+            "summary_text": " · ".join(parts),
+        }
 
     def _scan_payload(
         self,
@@ -476,12 +658,17 @@ class _ApiController:
         radar_axes, radar_details = _evaluate_radar(devices)
         network_info = self._current_network_info(current_scan)
         self._latest_scan = current_scan
+        scan_comparison = self._build_scan_comparison(
+            current_scan, devices, action_plan, previous
+        )
         return {
             "latest_scan": current_scan,
             "history": history or [],
             "trend_points": trend_points,
             "nicknames": nicknames,
+            "expected_findings": self.database.get_expected_findings(),
             "action_plan": action_plan,
+            "scan_comparison": scan_comparison,
             "radar_axes": radar_axes,
             "radar_details": radar_details,
             "network_info": network_info,
@@ -955,28 +1142,120 @@ class _ApiController:
                 {"ip_address": target, "message": str(exc)},
             )
 
+    def mark_finding_expected(
+        self, finding_key: str, expected: bool = True
+    ) -> dict[str, object]:
+        """Persist whether a security finding has been marked as expected."""
+        try:
+            updated = self.database.set_finding_expected(
+                finding_key, expected=bool(expected)
+            )
+            return {
+                "status": "ok",
+                "finding_key": str(finding_key).strip(),
+                "expected": bool(expected),
+                "expected_findings": updated,
+            }
+        except (ValueError, sqlite3.Error) as exc:
+            logger.exception("Could not update expected finding %s.", finding_key)
+            return {"status": "error", "message": str(exc)}
+
+    def recheck_device_port(self, ip: str, port: int) -> dict[str, object]:
+        """Synchronously re-probe one specific port on a private IPv4 target."""
+        try:
+            target = self._private_target(ip)
+            port_num = int(port)
+            if not 1 <= port_num <= 65535:
+                raise ValueError("Port number must be between 1 and 65535.")
+            open_ports = scan_ports(target, ports=[port_num])
+            is_open = port_num in open_ports
+            with self._lock:
+                if self._latest_scan and isinstance(
+                    self._latest_scan.get("devices"), list
+                ):
+                    for dev in self._latest_scan["devices"]:
+                        if isinstance(dev, dict) and dev.get("ip_address") == target:
+                            current_ports = _normalize_ports(dev.get("open_ports"))
+                            if is_open and port_num not in current_ports:
+                                current_ports.append(port_num)
+                            elif not is_open and port_num in current_ports:
+                                current_ports = [p for p in current_ports if p != port_num]
+                            dev["open_ports"] = sorted(current_ports)
+            return {
+                "status": "ok",
+                "ip_address": target,
+                "port": port_num,
+                "is_open": is_open,
+            }
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            logger.exception("Single port re-check failed for %s:%s.", ip, port)
+            return {"status": "error", "message": str(exc)}
+
     def _report_snapshot(
         self,
+        scan_id: str | int | None = None,
     ) -> tuple[
         list[dict[str, object]],
         dict[str, object],
         dict[str, object],
         dict[str, object],
+        dict[str, object] | None,
     ]:
-        latest = self.database.latest_scan()
+        requested_id = str(scan_id).strip() if scan_id is not None else ""
+        target_scan = (
+            self.database.get_scan_by_id(requested_id)
+            if requested_id
+            else self.database.latest_scan()
+        )
+        if requested_id and target_scan is None:
+            raise ValueError(f"Scan '{requested_id}' was not found.")
         nicknames = self.database.get_nicknames()
         devices = self._json_devices(
-            latest.get("devices", []) if latest else [],
+            target_scan.get("devices", []) if target_scan else [],
             nicknames,
         )
-        metadata = dict(latest or {})
+        metadata = dict(target_scan or {})
         metadata.pop("devices", None)
-        network_info: dict[str, object] = dict(self._current_network_info(latest))
-        if latest and latest.get("subnet"):
-            network_info.setdefault("subnet", latest["subnet"])
-        return devices, metadata, network_info, self._last_troubleshoot or {}
+        network_info: dict[str, object] = dict(self._current_network_info(target_scan))
+        if target_scan and target_scan.get("subnet"):
+            network_info.setdefault("subnet", target_scan["subnet"])
+        previous = (
+            self.database.get_previous_scan_for(metadata) if metadata else None
+        )
+        return devices, metadata, network_info, self._last_troubleshoot or {}, previous
 
-    def _export_report(self, extension: str) -> dict[str, object]:
+    def get_scan_report(
+        self, scan_id: str | int | None = None
+    ) -> dict[str, object]:
+        """Return report data and delta comparison for a selected or latest scan."""
+        try:
+            devices, metadata, network_info, _, previous = self._report_snapshot(
+                scan_id=scan_id
+            )
+            if not metadata:
+                return {"status": "empty", "scan": None}
+            action_plan = generate_action_plan(devices, previous)
+            stats = dict(calculate_statistics(devices))
+            stats["risk_count"] = self._count_risky_devices(devices)
+            stats["device_count"] = len(devices)
+            comparison = self._build_scan_comparison(
+                metadata, devices, action_plan, previous
+            )
+            return {
+                "status": "ok",
+                "scan": {**metadata, "devices": devices},
+                "stats": stats,
+                "action_plan": action_plan,
+                "comparison": comparison,
+                "network_info": network_info,
+            }
+        except (ValueError, RuntimeError, sqlite3.Error) as exc:
+            logger.exception("Could not load report for scan %s.", scan_id)
+            return {"status": "error", "message": str(exc)}
+
+    def _export_report(
+        self, extension: str, scan_id: str | int | None = None
+    ) -> dict[str, object]:
         try:
             from blip.gui.web_window import save_file_dialog
 
@@ -984,8 +1263,10 @@ class _ApiController:
             if dialog_result["status"] != "selected":
                 return dialog_result
             destination = str(dialog_result["path"])
-            devices, metadata, network_info, troubleshoot = self._report_snapshot()
-            action_plan = generate_action_plan(devices)
+            devices, metadata, network_info, troubleshoot, previous = self._report_snapshot(
+                scan_id=scan_id
+            )
+            action_plan = generate_action_plan(devices, previous)
             stats = calculate_statistics(devices)
             generator = generate_pdf_report if extension == "pdf" else generate_html_report
             output = generator(
@@ -1002,13 +1283,13 @@ class _ApiController:
             logger.exception("Could not export the %s report.", extension.upper())
             return {"status": "error", "path": None, "message": str(exc)}
 
-    def export_html(self) -> dict[str, object]:
+    def export_html(self, scan_id: str | int | None = None) -> dict[str, object]:
         """Open a save dialog and generate an HTML report."""
-        return self._export_report("html")
+        return self._export_report("html", scan_id=scan_id)
 
-    def export_pdf(self) -> dict[str, object]:
+    def export_pdf(self, scan_id: str | int | None = None) -> dict[str, object]:
         """Open a save dialog and generate a PDF report."""
-        return self._export_report("pdf")
+        return self._export_report("pdf", scan_id=scan_id)
 
     @staticmethod
     def _copy_to_clipboard(text: str) -> None:
@@ -1043,11 +1324,15 @@ class _ApiController:
                 except tkinter.TclError:
                     logger.debug("Tkinter clipboard window was already closed.")
 
-    def copy_support_summary(self) -> dict[str, object]:
+    def copy_support_summary(
+        self, scan_id: str | int | None = None
+    ) -> dict[str, object]:
         """Copy the generated support summary and return it for the web UI."""
         try:
-            devices, metadata, network_info, troubleshoot = self._report_snapshot()
-            action_plan = generate_action_plan(devices)
+            devices, metadata, network_info, troubleshoot, previous = self._report_snapshot(
+                scan_id=scan_id
+            )
+            action_plan = generate_action_plan(devices, previous)
             scan_data = {
                 **metadata,
                 "devices": devices,
@@ -1155,18 +1440,44 @@ class BlipWebApi:
         controller = _controller_for(self)
         return controller.scan_device_ports(ip) if controller else {"status": "closed"}
 
-    def export_html(self) -> dict[str, object]:
-        controller = _controller_for(self)
-        return controller.export_html() if controller else {"status": "closed"}
-
-    def export_pdf(self) -> dict[str, object]:
-        controller = _controller_for(self)
-        return controller.export_pdf() if controller else {"status": "closed"}
-
-    def copy_support_summary(self) -> dict[str, object]:
+    def get_scan_report(self, scan_id: str | int | None = None) -> dict[str, object]:
         controller = _controller_for(self)
         return (
-            controller.copy_support_summary()
+            controller.get_scan_report(scan_id=scan_id)
+            if controller
+            else {"status": "closed"}
+        )
+
+    def mark_finding_expected(
+        self, finding_key: str, expected: bool = True
+    ) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.mark_finding_expected(finding_key, expected=expected)
+            if controller
+            else {"status": "closed"}
+        )
+
+    def recheck_device_port(self, ip: str, port: int) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.recheck_device_port(ip, port)
+            if controller
+            else {"status": "closed"}
+        )
+
+    def export_html(self, scan_id: str | int | None = None) -> dict[str, object]:
+        controller = _controller_for(self)
+        return controller.export_html(scan_id=scan_id) if controller else {"status": "closed"}
+
+    def export_pdf(self, scan_id: str | int | None = None) -> dict[str, object]:
+        controller = _controller_for(self)
+        return controller.export_pdf(scan_id=scan_id) if controller else {"status": "closed"}
+
+    def copy_support_summary(self, scan_id: str | int | None = None) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.copy_support_summary(scan_id=scan_id)
             if controller
             else {"status": "closed", "text": ""}
         )

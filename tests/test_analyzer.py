@@ -38,19 +38,36 @@ def test_calculate_network_health_and_activity_readiness() -> None:
             "status": "Healthy",
         }]
     )
-    assert healthy["score"] >= 85
+    assert healthy["score"] >= 90
     assert healthy["label"] == "Excellent"
+    assert healthy["tone"] == "ok"
     assert healthy["activity_readiness"]["online_gaming"]["status"] == "Ready"
 
     good = calculate_network_health(
         [{
-            "avg_latency_ms": 100,
-            "max_latency_ms": 100,
-            "packet_loss_pct": 10,
+            "avg_latency_ms": 80,
+            "max_latency_ms": 110,
+            "packet_loss_pct": 1,
             "status": "Healthy",
         }]
     )
+    assert 75 <= good["score"] <= 89
     assert good["label"] == "Good"
+    assert good["tone"] == "ok"
+
+    capped_fair = calculate_network_health(
+        [{
+            "avg_latency_ms": 20,
+            "max_latency_ms": 25,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [21, 23, 445],
+        }]
+    )
+    assert capped_fair["score"] >= 75
+    assert capped_fair["label"] == "Fair"
+    assert capped_fair["tone"] == "warn"
+    assert capped_fair["capped_by_critical_factor"] is True
 
     fair = calculate_network_health(
         [{
@@ -60,7 +77,9 @@ def test_calculate_network_health_and_activity_readiness() -> None:
             "status": "Healthy",
         }]
     )
+    assert 50 <= fair["score"] <= 74
     assert fair["label"] == "Fair"
+    assert fair["tone"] == "warn"
 
     limited = calculate_network_health(
         [{
@@ -77,7 +96,8 @@ def test_calculate_network_health_and_activity_readiness() -> None:
         [{"status": "Unreachable", "packet_loss_pct": 100}]
     )
     assert unreachable["score"] == 0
-    assert unreachable["label"] == "Needs Attention"
+    assert unreachable["label"] == "Poor"
+    assert unreachable["tone"] == "bad"
     assert unreachable["activity_readiness"]["web_browsing"]["status"] == "Not ready"
 
 

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const RING_CIRCUMFERENCE = 326.73;
+  const RING_CIRCUMFERENCE = 389.56;
   const TYPICAL_SCORE = 80;
   const AXES = [
     { key: "speed", label: "Speed" },
@@ -18,10 +18,10 @@
     security: "Checks for unfamiliar new devices and risky open ports.",
   };
   const READINESS = [
-    { key: "video_calls", label: "Video calls" },
-    { key: "online_gaming", label: "Online gaming" },
-    { key: "hd_streaming", label: "HD streaming" },
-    { key: "web_browsing", label: "Web browsing" },
+    { key: "video_calls", label: "Video calls", latencyLimit: 100, lossLimit: 1 },
+    { key: "online_gaming", label: "Online gaming", latencyLimit: 50, lossLimit: 1 },
+    { key: "hd_streaming", label: "HD streaming", latencyLimit: 150, lossLimit: 2 },
+    { key: "web_browsing", label: "Web browsing", latencyLimit: 250, lossLimit: 5 },
   ];
   const PORT_DETAILS = {
     21: { service: "FTP", risk: "High", meaning: "FTP can expose file transfers without encryption.", fix: "Turn FTP off if you don't use it. If needed, use an encrypted alternative and restrict access." },
@@ -82,6 +82,7 @@
   let glossaryItems = [];
   let insights = [];
   let radarDetails = {};
+  let latestRadarAxes = {};
   let networkInfo = {};
   let trendMode = "typical";
   let sortKey = "ip_address";
@@ -99,6 +100,26 @@
   let liveChartObserver = null;
   let lastLiveChartWidth = 0;
   let lastLiveChartHeight = 0;
+  let trendChartObserver = null;
+  let lastTrendWidth = 0;
+  let lastTrendHeight = 0;
+  let hudToastTimer = null;
+  const trustedDevices = new Set();
+  const expandedFindings = new Set();
+  const expectedFindings = new Set();
+  let selectedReportScanId = null;
+  let selectedReportData = null;
+  let latestScanComparison = null;
+  let reportRequestSeq = 0;
+  let securitySeverityFilter = "all";
+  let selectedSecurityFindingKey = "";
+  const securityGroupCollapsed = {
+    high: false,
+    medium: false,
+    info: false,
+    expected: true,
+    recommendations: true,
+  };
   let pendingNicknameDevice = null;
   let lastFocusedNicknameTrigger = null;
   let lastFocusedHelpTrigger = null;
@@ -110,6 +131,17 @@
   let tooltipElement = null;
   let tooltipTarget = null;
   const securityResults = new Map();
+  const PLACEHOLDER_DEVICE_NAMES = new Set([
+    "",
+    "-",
+    "—",
+    "n/a",
+    "unknown",
+    "unknown host",
+    "unknown vendor",
+    "unknown oui",
+    "unknown device",
+  ]);
 
   function icon(name, className = "icon") {
     return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.devices}</svg>`;
@@ -168,10 +200,14 @@
   }
 
   function tooltipText(target) {
-    if (!target || !target.dataset) return "";
-    if (target.dataset.tooltip) return target.dataset.tooltip;
-    if (target.dataset.tooltipCollapsed && window.innerWidth <= 900) {
-      return target.dataset.tooltipCollapsed;
+    if (!target) return "";
+    const direct = (target.dataset && target.dataset.tooltip)
+      || (typeof target.getAttribute === "function" && target.getAttribute("data-tooltip"));
+    if (direct) return direct;
+    const collapsed = (target.dataset && target.dataset.tooltipCollapsed)
+      || (typeof target.getAttribute === "function" && target.getAttribute("data-tooltip-collapsed"));
+    if (collapsed && window.innerWidth <= 900) {
+      return collapsed;
     }
     return "";
   }
@@ -293,17 +329,12 @@
   function setPill(element, label, tone) {
     if (!element) return;
     element.className = `status-pill status-${tone || "neutral"}`;
-    const mark = document.createElement("span");
-    mark.className = "status-glyph";
-    mark.setAttribute("aria-hidden", "true");
-    const iconName = tone === "ok" ? "check-circle"
-      : tone === "warn" ? "alert-triangle"
-        : tone === "bad" ? "x-circle"
-          : tone === "info" ? "info-circle" : "clock";
-    mark.innerHTML = icon(iconName);
+    const dot = document.createElement("span");
+    dot.className = "status-dot-glyph";
+    dot.setAttribute("aria-hidden", "true");
     const text = document.createElement("span");
     text.textContent = label;
-    element.replaceChildren(mark, text);
+    element.replaceChildren(dot, text);
   }
 
   function statusStyle(status) {
@@ -314,7 +345,7 @@
     if (["slow", "limited", "warning", "checking", "fair", "review findings"].includes(value)) {
       return { tone: "warn" };
     }
-    if (["unreachable", "not ready", "failed", "error", "needs attention"].includes(value)) {
+    if (["unreachable", "not ready", "failed", "error", "needs attention", "poor"].includes(value)) {
       return { tone: "bad" };
     }
     if (["info", "informational"].includes(value)) return { tone: "info" };
@@ -343,9 +374,22 @@
     glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
     insights = Array.isArray(state.insights) ? state.insights : [];
     radarDetails = state.radar_details && typeof state.radar_details === "object" ? state.radar_details : {};
+    latestRadarAxes = state.radar_axes && typeof state.radar_axes === "object" ? { ...state.radar_axes } : {};
     networkInfo = state.network_info && typeof state.network_info === "object" ? { ...state.network_info } : {};
     if (state.gateway_ip && !networkInfo.gateway_ip) networkInfo.gateway_ip = state.gateway_ip;
     if (state.network_cidr && !networkInfo.subnet) networkInfo.subnet = state.network_cidr;
+    expectedFindings.clear();
+    if (Array.isArray(state.expected_findings)) {
+      state.expected_findings.forEach((key) => {
+        const cleaned = String(key || "").trim();
+        if (cleaned) expectedFindings.add(cleaned);
+      });
+    }
+    latestScanComparison = state.scan_comparison && typeof state.scan_comparison === "object"
+      ? state.scan_comparison
+      : null;
+    selectedReportScanId = latestScan ? (latestScan.scan_id ?? latestScan.id ?? null) : null;
+    selectedReportData = null;
     renderSharedCopy();
     renderAll(state.radar_axes || {});
   }
@@ -356,21 +400,16 @@
       ["scan-button", buttons.scan_network],
       ["cancel-scan-button", buttons.cancel],
       ["export-pdf-button", buttons.export_pdf],
-      ["toolbar-export-pdf-button", buttons.export_pdf],
       ["export-html-button", buttons.export_html],
-      ["toolbar-export-html-button", buttons.export_html],
       ["copy-summary-button", buttons.copy_summary],
-      ["toolbar-copy-summary-button", buttons.copy_summary],
       ["live-watch-start", buttons.start],
-      ["troubleshoot-button", buttons.check_connection],
+      ["dashboard-check-button", buttons.check_connection],
       ["security-check-button", buttons.check_security],
     ].forEach(([id, label]) => {
       const target = document.getElementById(id);
       const labelNode = target && (target.querySelector(".action-copy strong") || target.querySelector("span"));
       if (labelNode && label) labelNode.textContent = label;
     });
-    if (sharedCopy.help_modal_title) setText("help-title", sharedCopy.help_modal_title);
-    if (sharedCopy.help_modal_intro) setText("help-intro", sharedCopy.help_modal_intro);
     const items = Array.isArray(sharedCopy.help_items) ? sharedCopy.help_items : [];
     document.querySelectorAll("#help-popover .help-item").forEach((section, index) => {
       const item = items[index];
@@ -383,11 +422,14 @@
   }
 
   function renderAll(radarAxes) {
+    if (radarAxes && typeof radarAxes === "object") {
+      latestRadarAxes = { ...radarAxes };
+    }
     renderHeader();
-    renderScore();
+    renderScore(latestRadarAxes);
     renderSummaryMetrics();
     renderReadiness();
-    renderRadar(radarAxes);
+    renderRadar(latestRadarAxes);
     renderTrend();
     renderInsights();
     renderActions();
@@ -400,7 +442,7 @@
   }
 
   function renderHeader() {
-    setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "ok");
+    setConnectionStatus(latestScan ? "Scan complete" : "Ready to scan", "neutral");
     const activeIp = (networkInfo && networkInfo.ip_address) || "—";
     const activeSubnet = (networkInfo && (networkInfo.network_cidr || networkInfo.subnet))
       || (latestScan && (latestScan.subnet || latestScan.network))
@@ -423,25 +465,173 @@
     const deviceCountPill = deviceCount && deviceCount.parentElement;
     const countLabel = latestScan ? `${devices.length} ${devices.length === 1 ? "device" : "devices"} found` : "No scan yet";
     if (deviceCountPill) {
-      setPill(deviceCountPill, countLabel, latestScan ? "ok" : "neutral");
+      setPill(deviceCountPill, countLabel, "neutral");
       if (deviceCountPill.lastElementChild) deviceCountPill.lastElementChild.id = "device-count";
+    }
+    updateToolbarAvailability();
+  }
+
+  function resolveDeviceName(device) {
+    if (!device || typeof device !== "object") return "Unnamed device";
+    for (const field of ["display_name", "nickname", "device_name", "hostname", "vendor", "ip_address"]) {
+      const candidate = String(device[field] || "").trim();
+      if (!PLACEHOLDER_DEVICE_NAMES.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    return "Unnamed device";
+  }
+
+  function updateToolbarAvailability() {
+    const hasScan = Boolean(latestScan);
+    const hasReports = Boolean(latestScan || scanHistory.length);
+    const downloadBtn = document.getElementById("download-report-button");
+    const copyBtn = document.getElementById("copy-summary-button");
+    const exportHtmlBtn = document.getElementById("export-html-button");
+    const exportPdfBtn = document.getElementById("export-pdf-button");
+    const securitySelect = document.getElementById("security-device");
+    const securityBtn = document.getElementById("security-check-button");
+    if (downloadBtn) downloadBtn.disabled = !hasScan;
+    if (copyBtn) copyBtn.disabled = !hasReports;
+    if (exportHtmlBtn) exportHtmlBtn.disabled = !hasReports;
+    if (exportPdfBtn) {
+      exportPdfBtn.disabled = !hasReports;
+      exportPdfBtn.classList.toggle("button-primary", hasReports);
+      exportPdfBtn.classList.toggle("button-secondary", !hasReports);
+    }
+    if (securitySelect) securitySelect.disabled = !hasScan;
+    if (securityBtn) {
+      securityBtn.disabled = !hasScan;
+      securityBtn.classList.toggle("button-primary", hasScan);
+      securityBtn.classList.toggle("button-secondary", !hasScan);
+    }
+  }
+
+  function scanMaxLatency(scan) {
+    if (!scan || typeof scan !== "object") return null;
+    const direct = number(scan.max_latency ?? scan.max_latency_ms);
+    if (direct !== null) return direct;
+    const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
+    const maximums = scanDevices
+      .map((d) => number(d && (d.max_latency_ms ?? d.max_latency ?? d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
+      .filter((v) => v !== null);
+    return maximums.length ? Math.max(...maximums) : null;
+  }
+
+  function renderMetricValueAndDelta(valId, deltaId, valueText, toneClass, deltaText, deltaClass) {
+    const valNode = document.getElementById(valId);
+    const deltaNode = document.getElementById(deltaId);
+    if (valNode) {
+      valNode.textContent = valueText;
+      valNode.className = `health-metric-value${toneClass ? ` ${toneClass}` : ""}`;
+    }
+    if (deltaNode) {
+      deltaNode.textContent = deltaText;
+      deltaNode.className = `health-metric-delta${deltaClass ? ` ${deltaClass}` : ""}`;
     }
   }
 
   function renderSummaryMetrics() {
-    const latencies = devices
-      .map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms))
-      .filter((value) => value !== null);
-    const losses = devices
-      .map((device) => number(device.packet_loss_pct ?? device.packet_loss))
-      .filter((value) => value !== null);
-    const averageLatency = latencies.length
-      ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : null;
-    const averageLoss = losses.length
-      ? losses.reduce((sum, value) => sum + value, 0) / losses.length : null;
-    setText("summary-device-count", latestScan ? String(devices.length) : "—");
-    setText("summary-latency", averageLatency === null ? "—" : `${formatNumber(averageLatency)} ms`);
-    setText("summary-packet-loss", averageLoss === null ? "—" : `${formatNumber(averageLoss)}%`);
+    if (!latestScan) {
+      renderMetricValueAndDelta("summary-device-count", "summary-device-delta", "—", "", "—", "");
+      renderMetricValueAndDelta("summary-avg-latency", "summary-avg-delta", "—", "", "—", "");
+      renderMetricValueAndDelta("summary-max-latency", "summary-max-delta", "—", "", "—", "");
+      renderMetricValueAndDelta("summary-packet-loss", "summary-loss-delta", "—", "", "—", "");
+      return;
+    }
+
+    const latestKey = scanKeyOf(latestScan);
+    const latestIdx = scanHistory.findIndex((entry) => scanKeyOf(entry) === latestKey);
+    const prevEntry = latestIdx >= 0 && latestIdx + 1 < scanHistory.length
+      ? scanHistory[latestIdx + 1]
+      : (scanHistory.length > 1 ? scanHistory[1] : null);
+
+    // 1. Devices
+    const curDevices = devices.length;
+    const newDevicesCount = devices.filter((d) => d && d.is_new).length;
+    const prevDevices = prevEntry && Array.isArray(prevEntry.devices)
+      ? prevEntry.devices.length
+      : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_device_count) : null);
+    let devDeltaText = newDevicesCount > 0 ? `+${newDevicesCount} new` : "First scan";
+    let devDeltaClass = newDevicesCount > 0 ? "delta-warn" : "";
+    if (prevDevices !== null) {
+      const diff = curDevices - Math.round(prevDevices);
+      if (newDevicesCount > 0) {
+        devDeltaText = `${diff > 0 ? `+${diff}` : diff === 0 ? "0" : diff} (${newDevicesCount} new)`;
+        devDeltaClass = "delta-warn";
+      } else if (diff > 0) {
+        devDeltaText = `+${diff} vs prev`;
+      } else if (diff < 0) {
+        devDeltaText = `${diff} vs prev`;
+      } else {
+        devDeltaText = "No change";
+      }
+    }
+    renderMetricValueAndDelta("summary-device-count", "summary-device-delta", String(curDevices), "", devDeltaText, devDeltaClass);
+
+    // 2. Avg latency (whole ms)
+    const curAvgRaw = scanLatencyAverage(latestScan);
+    const curAvg = curAvgRaw === null ? null : Math.round(curAvgRaw);
+    const prevAvgRaw = prevEntry ? scanLatencyAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_latency_ms) : null);
+    const prevAvg = prevAvgRaw === null ? null : Math.round(prevAvgRaw);
+    const avgTone = curAvg === null ? "" : curAvg >= 100 ? "is-bad" : curAvg >= 50 ? "is-warn" : "";
+    let avgDeltaText = "First scan";
+    let avgDeltaClass = "";
+    if (curAvg !== null && prevAvg !== null) {
+      const diff = curAvg - prevAvg;
+      if (diff > 0) {
+        avgDeltaText = `▲ +${diff} ms`;
+        avgDeltaClass = "delta-bad";
+      } else if (diff < 0) {
+        avgDeltaText = `▼ ${Math.abs(diff)} ms`;
+        avgDeltaClass = "delta-ok";
+      } else {
+        avgDeltaText = "No change";
+      }
+    }
+    renderMetricValueAndDelta("summary-avg-latency", "summary-avg-delta", curAvg === null ? "—" : `${curAvg} ms`, avgTone, avgDeltaText, avgDeltaClass);
+
+    // 3. Max latency (whole ms)
+    const curMaxRaw = scanMaxLatency(latestScan);
+    const curMax = curMaxRaw === null ? null : Math.round(curMaxRaw);
+    const prevMaxRaw = prevEntry ? scanMaxLatency(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_max_latency_ms) : null);
+    const prevMax = prevMaxRaw === null ? null : Math.round(prevMaxRaw);
+    const maxTone = curMax === null ? "" : curMax >= 250 ? "is-bad" : curMax >= 100 ? "is-warn" : "";
+    let maxDeltaText = "First scan";
+    let maxDeltaClass = "";
+    if (curMax !== null && prevMax !== null) {
+      const diff = curMax - prevMax;
+      if (diff > 0) {
+        maxDeltaText = `▲ +${diff} ms`;
+        maxDeltaClass = "delta-bad";
+      } else if (diff < 0) {
+        maxDeltaText = `▼ ${Math.abs(diff)} ms`;
+        maxDeltaClass = "delta-ok";
+      } else {
+        maxDeltaText = "No change";
+      }
+    }
+    renderMetricValueAndDelta("summary-max-latency", "summary-max-delta", curMax === null ? "—" : `${curMax} ms`, maxTone, maxDeltaText, maxDeltaClass);
+
+    // 4. Packet loss
+    const curLoss = scanLossAverage(latestScan);
+    const prevLoss = prevEntry ? scanLossAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_loss_pct) : null);
+    const lossTone = curLoss === null ? "" : curLoss >= 5 ? "is-bad" : curLoss > 0 ? "is-warn" : "";
+    let lossDeltaText = "First scan";
+    let lossDeltaClass = "";
+    if (curLoss !== null && prevLoss !== null) {
+      const diff = Number((curLoss - prevLoss).toFixed(1));
+      if (diff > 0) {
+        lossDeltaText = `▲ +${formatNumber(diff)}%`;
+        lossDeltaClass = "delta-bad";
+      } else if (diff < 0) {
+        lossDeltaText = `▼ ${formatNumber(Math.abs(diff))}%`;
+        lossDeltaClass = "delta-ok";
+      } else {
+        lossDeltaText = "No change";
+      }
+    }
+    renderMetricValueAndDelta("summary-packet-loss", "summary-loss-delta", curLoss === null ? "—" : `${formatNumber(curLoss)}%`, lossTone, lossDeltaText, lossDeltaClass);
   }
 
   function scoreValue() {
@@ -449,38 +639,138 @@
       ?? number(latestScan && latestScan.health_score);
   }
 
-  function renderScore() {
+  function scoreBand(score, factorScores = null) {
+    const num = number(score);
+    if (num === null) {
+      return { label: "Not scanned", tone: "neutral", ringColor: "var(--track)", capped: false };
+    }
+    let band;
+    if (num >= 90) band = { label: "Excellent", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
+    else if (num >= 75) band = { label: "Good", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
+    else if (num >= 50) band = { label: "Fair", tone: "warn", ringColor: "var(--warn-solid)", capped: false };
+    else band = { label: "Poor", tone: "bad", ringColor: "var(--bad-solid)", capped: false };
+
+    if (factorScores && typeof factorScores === "object") {
+      const vals = Object.values(factorScores).map(number).filter((v) => v !== null);
+      if (vals.some((v) => v < 50) && num >= 75) {
+        return { label: "Fair", tone: "warn", ringColor: "var(--warn-solid)", capped: true };
+      }
+    }
+    return band;
+  }
+
+  function scoreLabel(score, factorScores = null) {
+    return scoreBand(score, factorScores).label;
+  }
+
+  function driverNavigationTarget(axisKey) {
+    if (axisKey === "device_health") return "devices";
+    if (axisKey === "security") return "security";
+    return "ping-test";
+  }
+
+  function buildVerdictSentence(axes) {
+    const source = axes && typeof axes === "object" ? axes : latestRadarAxes;
+    const avgLat = scanLatencyAverage(latestScan);
+    const maxLat = scanMaxLatency(latestScan);
+    const avgLoss = scanLossAverage(latestScan);
+    const weak = AXES.map((axis) => ({
+      key: axis.key,
+      label: axis.label,
+      score: number(source[axis.key]),
+    }))
+      .filter((item) => item.score !== null && item.score < 75)
+      .sort((a, b) => a.score - b.score);
+
+    if (!weak.length) {
+      return "All connection and security checks look steady.";
+    }
+    const phraseFor = (item) => {
+      if (item.key === "speed") {
+        return avgLat !== null ? `Slow replies (${Math.round(avgLat)} ms)` : "Slow device replies";
+      }
+      if (item.key === "stability") {
+        return maxLat !== null ? `Latency spikes (up to ${Math.round(maxLat)} ms)` : "Unsteady reply spikes";
+      }
+      if (item.key === "packet_loss") {
+        return avgLoss !== null ? `Dropped checks (${formatNumber(avgLoss)}% loss)` : "Packet loss";
+      }
+      if (item.key === "device_health") return "Unreachable or slow devices";
+      return "Open ports or unfamiliar devices";
+    };
+    const primary = phraseFor(weak[0]);
+    if (weak.length === 1) {
+      return `${primary} ${weak[0].key === "security" || weak[0].key === "device_health" ? "need review" : "are the main problem"}. Everything else looks fine.`;
+    }
+    const secondary = phraseFor(weak[1]).toLowerCase();
+    return `${primary} and ${secondary} are the main issues.`;
+  }
+
+  function renderScore(axes) {
     const score = scoreValue();
     const scoreElement = document.getElementById("health-score");
     const ring = document.getElementById("health-ring-progress");
     const scoreBox = document.querySelector(".score-value");
     const scoreCard = document.querySelector(".score-card");
+    const deltaChip = document.getElementById("health-delta-chip");
+    const verdictLine = document.getElementById("health-verdict");
+    if (!scoreCard || !scoreElement || !ring) return;
+
     if (score === null) {
       scoreCard.classList.add("is-empty");
+      scoreCard.dataset.scoreTone = "neutral";
       scoreElement.textContent = "—";
-      ring.setAttribute("stroke", "var(--primary)");
       ring.setAttribute("stroke-dashoffset", String(RING_CIRCUMFERENCE));
-      scoreBox.setAttribute("aria-label", "No network health score yet");
-      setText("health-label", "Ready when you are");
-      setText("health-description", "Run a scan to measure response times, stability, and device health.");
-      setPill(scoreCard.querySelector(".card-heading .status-pill"), "Not checked", "neutral");
+      if (scoreBox) scoreBox.setAttribute("aria-label", "No network health score yet");
+      setText("health-label", "Not scanned");
+      if (deltaChip) deltaChip.hidden = true;
+      if (verdictLine) {
+        verdictLine.textContent = "Run a scan to score speed, stability, and device health.";
+      }
       return;
     }
+
     scoreCard.classList.remove("is-empty");
     const target = Math.round(clamp(score, 0, 100));
-    const health = actionPlan.health || {};
-    const label = health.label || scoreLabel(target);
-    const tone = target >= 85 ? "var(--ok-solid)" : target >= 70 ? "var(--warn-solid)" : "var(--bad-solid)";
-    ring.setAttribute("stroke", tone);
-    if (scoreBox) scoreBox.setAttribute("aria-label", `Network health score ${target} out of 100`);
-    setText("health-label", label);
-    setText(
-      "health-description",
-      actionPlan.trend_summary || "Based on average latency, packet loss, and reachable devices.",
-    );
-    const pill = document.querySelector(".score-card .card-heading .status-pill");
-    const style = statusStyle(scoreLabel(target));
-    setPill(pill, label, style.tone);
+    const axesSource = axes && typeof axes === "object" ? axes : latestRadarAxes;
+    const band = scoreBand(target, axesSource);
+    scoreCard.dataset.scoreTone = band.tone;
+    if (scoreBox) scoreBox.setAttribute("aria-label", `Network health score ${target} out of 100, ${band.label}`);
+    setText("health-label", band.label);
+
+    let scoreDelta = null;
+    const latestKey = scanKeyOf(latestScan);
+    const currentIdx = scanHistory.findIndex((entry) => scanKeyOf(entry) === latestKey);
+    const prevEntry = currentIdx >= 0 && currentIdx + 1 < scanHistory.length
+      ? scanHistory[currentIdx + 1]
+      : (scanHistory.length > 1 ? scanHistory[1] : null);
+    const prevScoreVal = prevEntry ? number(prevEntry.health_score) : null;
+    if (prevScoreVal !== null) {
+      scoreDelta = target - Math.round(clamp(prevScoreVal, 0, 100));
+    } else if (latestScanComparison && latestScanComparison.has_previous && latestScanComparison.score_delta !== null) {
+      scoreDelta = Math.round(Number(latestScanComparison.score_delta));
+    }
+
+    if (deltaChip) {
+      deltaChip.hidden = false;
+      if (scoreDelta === null) {
+        deltaChip.dataset.deltaTone = "neutral";
+        deltaChip.textContent = "First scan. Run another to see changes.";
+      } else if (scoreDelta > 0) {
+        deltaChip.dataset.deltaTone = "ok";
+        deltaChip.textContent = `▲ +${scoreDelta} since last scan`;
+      } else if (scoreDelta < 0) {
+        deltaChip.dataset.deltaTone = "bad";
+        deltaChip.textContent = `▼ ${Math.abs(scoreDelta)} since last scan`;
+      } else {
+        deltaChip.dataset.deltaTone = "neutral";
+        deltaChip.textContent = "▬ No change since last scan";
+      }
+    }
+
+    if (verdictLine) {
+      verdictLine.textContent = buildVerdictSentence(axesSource);
+    }
 
     const start = number(scoreElement.textContent) || 0;
     const started = performance.now();
@@ -496,34 +786,112 @@
     requestAnimationFrame(tick);
   }
 
-  function scoreLabel(score) {
-    if (score >= 85) return "Excellent";
-    if (score >= 70) return "Good";
-    if (score >= 50) return "Fair";
-    return "Needs Attention";
-  }
-
   function renderReadiness() {
+    const list = document.getElementById("readiness-list");
+    const countNode = document.getElementById("readiness-summary-count");
+    const rootCauseNode = document.getElementById("readiness-root-cause");
+    if (!list) return;
     const readiness = actionPlan.health && actionPlan.health.activity_readiness;
-    document.querySelectorAll(".readiness-tile").forEach((tile, index) => {
-      const item = READINESS[index];
-      const status = readiness && item && readiness[item.key] && readiness[item.key].status;
-      if (!status) {
-        setPill(tile.querySelector(".status-pill"), "Not checked", "neutral");
-      } else {
-        const style = statusStyle(status);
-        setPill(tile.querySelector(".status-pill"), status, style.tone);
-      }
+
+    if (!latestScan || !readiness) {
+      if (countNode) countNode.textContent = "Not checked";
+      if (rootCauseNode) rootCauseNode.hidden = true;
+      list.replaceChildren();
+      READINESS.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "readiness-row";
+        const copy = document.createElement("div");
+        copy.className = "readiness-row-copy";
+        const name = document.createElement("span");
+        name.className = "readiness-name";
+        name.textContent = item.label;
+        const reason = document.createElement("span");
+        reason.className = "readiness-reason";
+        reason.textContent = `Needs under ${item.latencyLimit} ms and ≤${item.lossLimit}% loss.`;
+        copy.append(name, reason);
+        const pill = document.createElement("span");
+        setPill(pill, "Not checked", "neutral");
+        row.append(copy, pill);
+        list.append(row);
+      });
+      return;
+    }
+
+    const avgLat = scanLatencyAverage(latestScan);
+    const avgLoss = scanLossAverage(latestScan);
+    const statusOrder = { "Not ready": 0, Limited: 1, Ready: 2 };
+    const entries = READINESS.map((item, idx) => {
+      const entry = readiness[item.key] || {};
+      const status = String(entry.status || "Not ready");
+      const cause = String(entry.cause || (avgLoss !== null && avgLoss > item.lossLimit ? "loss" : "latency"));
+      const fallbackReason = avgLat === null
+        ? `No reachable replies yet (needs under ${item.latencyLimit} ms).`
+        : `Needs under ${item.latencyLimit} ms, you have ${Math.round(avgLat)} ms.`;
+      return {
+        idx,
+        label: item.label,
+        status,
+        cause,
+        reason: String(entry.reason || fallbackReason),
+        rank: statusOrder[status] !== undefined ? statusOrder[status] : 1,
+      };
+    }).sort((a, b) => a.rank - b.rank || a.idx - b.idx);
+
+    const readyCount = entries.filter((item) => item.status === "Ready").length;
+    if (countNode) countNode.textContent = `${readyCount} of 4 ready`;
+
+    list.replaceChildren();
+    entries.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "readiness-row";
+      const copy = document.createElement("div");
+      copy.className = "readiness-row-copy";
+      const name = document.createElement("span");
+      name.className = "readiness-name";
+      name.textContent = item.label;
+      const reason = document.createElement("span");
+      reason.className = "readiness-reason";
+      reason.textContent = item.reason;
+      copy.append(name, reason);
+      const pill = document.createElement("span");
+      setPill(pill, item.status, statusStyle(item.status).tone);
+      row.append(copy, pill);
+      list.append(row);
     });
+
+    if (rootCauseNode) {
+      const failing = entries.filter((item) => item.status !== "Ready");
+      if (failing.length >= 2) {
+        const latencyFails = failing.filter((item) => item.cause === "latency").length;
+        const lossFails = failing.filter((item) => item.cause === "loss").length;
+        const offlineFails = failing.filter((item) => item.cause === "offline").length;
+        if (latencyFails >= 2) {
+          rootCauseNode.textContent = `Slow replies are behind ${latencyFails} of these ${failing.length === 4 ? 4 : failing.length}.`;
+          rootCauseNode.hidden = false;
+        } else if (lossFails >= 2) {
+          rootCauseNode.textContent = `Packet loss is behind ${lossFails} of these ${failing.length}.`;
+          rootCauseNode.hidden = false;
+        } else if (offlineFails >= 2) {
+          rootCauseNode.textContent = `No reachable device replies are blocking ${offlineFails} of these ${failing.length}.`;
+          rootCauseNode.hidden = false;
+        } else {
+          rootCauseNode.hidden = true;
+        }
+      } else {
+        rootCauseNode.hidden = true;
+      }
+    }
   }
 
   function renderRadar(axes) {
     const target = document.getElementById("radar-chart");
-    const values = AXES.map((axis) => latestScan ? number(axes[axis.key]) : null);
+    const factorsList = document.getElementById("score-factors-list");
+    const source = axes && typeof axes === "object" ? axes : {};
+    const values = AXES.map((axis) => latestScan ? number(source[axis.key]) : null);
     const hasScores = Boolean(latestScan && values.every((value) => value !== null));
     const cx = 160;
-    const cy = 108;
-    const radius = 66;
+    const cy = 92;
+    const radius = 52;
     const angle = (index) => -Math.PI / 2 + index * Math.PI * 2 / AXES.length;
     const point = (index, value) => ({
       x: cx + Math.cos(angle(index)) * radius * clamp(value, 0, 100) / 100,
@@ -540,113 +908,276 @@
       return `<line x1="${cx}" y1="${cy}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="var(--hairline)"></line>`;
     }).join("");
     const labelCoords = [
-      { x: 160, y: 26, anchor: "middle" },
-      { x: 232, y: 86, anchor: "start" },
-      { x: 206, y: 183, anchor: "start" },
-      { x: 114, y: 183, anchor: "end" },
-      { x: 88, y: 86, anchor: "end" },
+      { x: 160, y: 24, anchor: "middle" },
+      { x: 222, y: 74, anchor: "start" },
+      { x: 200, y: 158, anchor: "start" },
+      { x: 120, y: 158, anchor: "end" },
+      { x: 98, y: 74, anchor: "end" },
     ];
     const axisLabels = AXES.map((axis, index) => {
       const pos = labelCoords[index];
+      const val = values[index];
+      const clampedVal = val === null ? null : Math.round(clamp(val, 0, 100));
+      const detail = radarDetails[axis.key];
+      const summary = latestScan && detail && detail.summary
+        ? String(detail.summary)
+        : (AXIS_FALLBACK_TOOLTIPS[axis.key] || "");
+      const tip = clampedVal === null
+        ? `${axis.label}: ${summary}`
+        : `${axis.label}: ${clampedVal}% — ${summary}`;
+      const labelText = clampedVal === null ? axis.label : `${axis.label} ${clampedVal}%`;
       const fill = hasScores ? "var(--text-secondary)" : "var(--text-muted)";
-      return `<text x="${pos.x}" y="${pos.y}" fill="${fill}" font-size="11" font-weight="500" text-anchor="${pos.anchor}">${escapeHtml(axis.label)}</text>`;
+      const vertexPt = hasScores ? point(index, val) : point(index, 100);
+      const band = clampedVal === null ? { ringColor: "var(--primary)" } : scoreBand(clampedVal);
+      const dotMarkup = hasScores
+        ? `<circle class="radar-vertex-dot" cx="${vertexPt.x.toFixed(1)}" cy="${vertexPt.y.toFixed(1)}" r="3.5" fill="${band.ringColor}" stroke="var(--card)" stroke-width="1.5"></circle>`
+        : "";
+      return `<g class="radar-vertex-hit" tabindex="0" data-tooltip="${escapeHtml(tip)}"><circle cx="${vertexPt.x.toFixed(1)}" cy="${vertexPt.y.toFixed(1)}" r="16" fill="transparent"></circle>${dotMarkup}<text x="${pos.x}" y="${pos.y}" fill="${fill}" font-size="11" font-weight="500" text-anchor="${pos.anchor}">${escapeHtml(labelText)}</text></g>`;
     }).join("");
     let scorePolygon = "";
-    let vertexDots = "";
     if (hasScores) {
       const vertices = values.map((value, index) => point(index, value));
       scorePolygon = `<polygon points="${pointString(vertices)}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round"></polygon>`;
-      vertexDots = vertices.map((vertex) =>
-        `<circle cx="${vertex.x.toFixed(1)}" cy="${vertex.y.toFixed(1)}" r="3.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"></circle>`
-      ).join("");
     }
-    target.classList.toggle("is-empty", !hasScores);
-    target.innerHTML = `<svg viewBox="0 0 320 208" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${axisLabels}${scorePolygon}${vertexDots}</svg>`;
-    target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
-    document.querySelectorAll(".radar-axis-row").forEach((row) => {
-      const axisKey = row.dataset.axis || "";
-      const value = latestScan ? number(axes[axisKey]) : null;
-      const clamped = value === null ? null : Math.round(clamp(value, 0, 100));
-      const label = row.querySelector("strong");
-      const fill = row.querySelector(".radar-axis-track i");
-      label.textContent = clamped === null ? "—%" : `${clamped}%`;
-      fill.style.width = clamped === null ? "0%" : `${clamped}%`;
-      row.dataset.tone = clamped === null ? "neutral" : clamped < 50 ? "bad" : clamped < 70 ? "warn" : "ok";
-      row.classList.toggle("is-empty", clamped === null);
-      const detail = radarDetails[axisKey];
-      const summary = latestScan && detail && detail.summary
-        ? String(detail.summary)
-        : (AXIS_FALLBACK_TOOLTIPS[axisKey] || "");
-      if (summary) {
-        row.dataset.tooltip = summary;
-        row.tabIndex = 0;
+    if (target) {
+      target.classList.toggle("is-empty", !hasScores);
+      target.innerHTML = `<svg viewBox="0 0 320 176" role="img" aria-labelledby="radar-title-svg radar-desc-svg"><title id="radar-title-svg">Five-axis network health radar chart</title><desc id="radar-desc-svg">${hasScores ? "Network health scores from zero to one hundred." : "Empty pentagon grid for network health scores."}</desc>${grids}${spokes}${scorePolygon}${axisLabels}</svg>`;
+      target.setAttribute("aria-label", hasScores ? "Five-axis network health radar chart" : "Empty five-axis network health radar chart");
+    }
+
+    if (factorsList) {
+      factorsList.replaceChildren();
+      if (!hasScores) {
+        const empty = document.createElement("p");
+        empty.className = "score-drivers-empty";
+        empty.textContent = "Run a scan to inspect factor scores and real measurements.";
+        factorsList.append(empty);
+        return;
       }
-    });
+
+      const sorted = AXES.map((axis, idx) => {
+        const raw = number(source[axis.key]);
+        const score = raw === null ? 0 : Math.round(clamp(raw, 0, 100));
+        const detail = radarDetails[axis.key];
+        const summary = detail && detail.summary
+          ? String(detail.summary)
+          : (AXIS_FALLBACK_TOOLTIPS[axis.key] || "");
+        return { idx, key: axis.key, label: axis.label, score, summary };
+      }).sort((a, b) => a.score - b.score || a.idx - b.idx);
+
+      sorted.forEach((item) => {
+        const band = scoreBand(item.score);
+        const targetPage = driverNavigationTarget(item.key);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "score-factor-row";
+        row.dataset.tone = band.tone;
+
+        const top = document.createElement("div");
+        top.className = "score-factor-top";
+        const name = document.createElement("span");
+        name.className = "score-factor-name";
+        name.textContent = item.label;
+        const track = document.createElement("span");
+        track.className = "score-factor-track";
+        const fill = document.createElement("i");
+        fill.style.width = `${item.score}%`;
+        track.append(fill);
+        const pct = document.createElement("span");
+        pct.className = "score-factor-pct";
+        pct.textContent = `${item.score}%`;
+        top.append(name, track, pct);
+
+        const desc = document.createElement("span");
+        desc.className = "score-factor-detail";
+        desc.textContent = item.summary;
+
+        row.append(top, desc);
+        row.addEventListener("click", () => navigateToPage(targetPage));
+        factorsList.append(row);
+      });
+    }
+  }
+
+  function trendPointLatency(item) {
+    const scanId = item && item.scan_id;
+    const matched = scanHistory.find((entry) => entry && entry.scan_id === scanId)
+      || (latestScan && latestScan.scan_id === scanId ? latestScan : null);
+    if (!matched) return null;
+    const direct = number(matched.avg_latency ?? matched.avg_latency_ms);
+    if (direct !== null) return direct;
+    const scanDevices = Array.isArray(matched.devices) ? matched.devices : [];
+    const lats = scanDevices
+      .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
+      .filter((v) => v !== null);
+    return lats.length ? lats.reduce((s, v) => s + v, 0) / lats.length : null;
   }
 
   function renderTrend() {
     const target = document.getElementById("trend-chart");
+    const comparisonPanel = document.getElementById("trend-comparison-panel");
+    if (!target) return;
+
     const points = trendPoints
-      .map((item) => ({ score: number(item.score), timestamp: item.timestamp || "", scan_id: item.scan_id }))
+      .map((item) => ({
+        score: number(item.score),
+        latency: trendPointLatency(item),
+        timestamp: item.timestamp || "",
+        scan_id: item.scan_id,
+      }))
       .filter((item) => item.score !== null)
       .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)))
-      .slice(-12);
+      .slice(-16);
+
     const current = scoreValue() ?? (points.length ? points[points.length - 1].score : null);
     if (current !== null && (!points.length || points[points.length - 1].score !== current)) {
+      const latestLats = devices
+        .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
+        .filter((v) => v !== null);
+      const currentLatency = latestScan
+        ? (number(latestScan.avg_latency ?? latestScan.avg_latency_ms) ?? (latestLats.length ? latestLats.reduce((s, v) => s + v, 0) / latestLats.length : null))
+        : null;
       points.push({
         score: current,
-        timestamp: latestScan && (latestScan.timestamp || latestScan.started_at) || "",
+        latency: currentLatency,
+        timestamp: (latestScan && (latestScan.timestamp || latestScan.started_at)) || "",
+        scan_id: latestScan && latestScan.scan_id,
       });
     }
+
     const hasPrevious = points.length > 1;
     const previousButton = document.querySelector('[data-trend-mode="previous"]');
-    previousButton.disabled = !hasPrevious;
+    if (previousButton) previousButton.disabled = !hasPrevious;
     if (!hasPrevious && trendMode === "previous") trendMode = "typical";
     document.querySelectorAll("[data-trend-mode]").forEach((button) => {
       const active = button.dataset.trendMode === trendMode;
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", String(active));
     });
-    const width = 600;
-    const height = 210;
-    const left = 38;
-    const right = 584;
-    const top = 16;
-    const bottom = 180;
-    const y = (value) => bottom - clamp(value, 0, 100) * (bottom - top) / 100;
-    const grid = [0, 25, 50, 75, 100].map((value) =>
-      `<line x1="${left}" y1="${y(value).toFixed(1)}" x2="${right}" y2="${y(value).toFixed(1)}" stroke="var(--hairline)"></line><text x="4" y="${(y(value) + 4).toFixed(1)}" fill="var(--text-muted)" font-size="11">${value}</text>`
-    ).join("");
-    if (!points.length) {
-      target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Empty score trend chart with score axes"><title>Health score trend</title>${grid}<line x1="${left}" y1="${y(TYPICAL_SCORE).toFixed(1)}" x2="${right}" y2="${y(TYPICAL_SCORE).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><text x="${left}" y="202" fill="var(--text-muted)" font-size="11">Earlier</text><text x="${right}" y="202" fill="var(--text-muted)" font-size="11" text-anchor="end">Latest</text></svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile is-empty"><span>Your score</span><strong>—</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>Typical home</span><strong>80</strong><small>out of 100</small></div></aside>`;
-      target.setAttribute("aria-label", "Empty score trend chart with typical home benchmark");
-      setText("trend-comparison-label", "Typical home network: 80");
-      return;
-    }
 
     const usePrevious = trendMode === "previous" && hasPrevious;
     const comparison = usePrevious ? points[points.length - 2].score : TYPICAL_SCORE;
     const comparisonLabel = usePrevious ? "Previous scan" : "Typical home network";
     setText("trend-comparison-label", `${comparisonLabel}: ${Math.round(comparison)}`);
+
+    const rawWidth = target.clientWidth;
+    const rawHeight = target.clientHeight;
+    if (rawWidth <= 0 || rawHeight <= 0) return;
+    const width = Math.max(260, Math.floor(rawWidth));
+    const height = Math.max(170, Math.floor(rawHeight));
+    lastTrendWidth = rawWidth;
+    lastTrendHeight = rawHeight;
+
+    const latencyPoints = points.map((p) => p.latency).filter((v) => v !== null);
+    const hasLatencySeries = latencyPoints.length > 0;
+    const left = 36;
+    const right = hasLatencySeries ? width - 44 : width - 16;
+    const top = 16;
+    const bottom = height - 24;
+    const yScore = (value) => bottom - clamp(value, 0, 100) * (bottom - top) / 100;
+    const latMax = Math.max(100, ...latencyPoints, 120);
+    const latAxisMax = Math.ceil(latMax / 50) * 50;
+    const yLatency = (value) => bottom - clamp(value / latAxisMax, 0, 1) * (bottom - top);
+
+    const grid = [0, 25, 50, 75, 100].map((value) => {
+      const yPos = yScore(value);
+      const latTick = hasLatencySeries ? Math.round((value / 100) * latAxisMax) : null;
+      const rightLabel = hasLatencySeries
+        ? `<text x="${right + 6}" y="${(yPos + 3).toFixed(1)}" fill="var(--text-tertiary)" font-size="10">${latTick}ms</text>`
+        : "";
+      return `<line x1="${left}" y1="${yPos.toFixed(1)}" x2="${right}" y2="${yPos.toFixed(1)}" stroke="var(--hairline)"></line><text x="6" y="${(yPos + 3).toFixed(1)}" fill="var(--text-tertiary)" font-size="10">${value}</text>${rightLabel}`;
+    }).join("");
+
+    if (!points.length) {
+      target.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Empty score trend chart with score axes"><title>Health score &amp; latency trend</title>${grid}<line x1="${left}" y1="${yScore(TYPICAL_SCORE).toFixed(1)}" x2="${right}" y2="${yScore(TYPICAL_SCORE).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="1.5" stroke-dasharray="6 5"></line><text x="${left}" y="${height - 7}" fill="var(--text-tertiary)" font-size="11">Earlier</text><text x="${right}" y="${height - 7}" fill="var(--text-tertiary)" font-size="11" text-anchor="end">Latest</text></svg><div class="live-chart-empty-hint"><span>Scan history and latency trend appear after scanning</span></div>`;
+      target.setAttribute("aria-label", "Empty score trend chart with typical home benchmark");
+      return;
+    }
+
+    const plotWidth = Math.max(40, right - left);
     const coords = points.map((item, index) => ({
       ...item,
-      x: points.length === 1 ? (left + right) / 2 : left + index * (right - left) / (points.length - 1),
-      y: y(item.score),
+      x: points.length === 1 ? left + plotWidth / 2 : left + index * plotWidth / (points.length - 1),
+      y: yScore(item.score),
+      latY: item.latency !== null ? yLatency(item.latency) : null,
     }));
     const line = coords.length === 1
       ? [{ x: left, y: coords[0].y }, { x: right, y: coords[0].y }]
       : coords;
     const path = smoothPath(line);
     const area = `${path} L ${line[line.length - 1].x.toFixed(1)} ${bottom} L ${line[0].x.toFixed(1)} ${bottom} Z`;
-    const dots = coords.map((item) => {
-      const label = `${formatDate(item.timestamp)} · ${Math.round(item.score)} out of 100`;
-      return `<circle cx="${item.x.toFixed(1)}" cy="${item.y.toFixed(1)}" r="4" fill="var(--primary)" stroke="var(--card)" stroke-width="2"><title>${escapeHtml(label)}</title></circle>`;
-    }).join("");
-    const endLabels = [coords[0], coords[coords.length - 1]].map((item, index) =>
-      `<text x="${index ? right : left}" y="202" text-anchor="${index ? "end" : "start"}" fill="var(--text-muted)" font-size="11">${escapeHtml(item.timestamp ? formatDate(item.timestamp) : "Scan")}</text>`
+
+    const latSegments = [];
+    let currentLatSeg = [];
+    coords.forEach((pt) => {
+      if (pt.latY === null) {
+        if (currentLatSeg.length) latSegments.push(currentLatSeg);
+        currentLatSeg = [];
+      } else {
+        currentLatSeg.push({ x: pt.x, y: pt.latY });
+      }
+    });
+    if (currentLatSeg.length) latSegments.push(currentLatSeg);
+    const latPaths = latSegments.map((seg) =>
+      seg.length > 1
+        ? `<path d="${smoothPath(seg)}" fill="none" stroke="var(--warn-solid)" stroke-width="1.75" stroke-opacity="0.85" stroke-linecap="round"></path>`
+        : ""
     ).join("");
-    target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Health score trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".28"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${y(comparison).toFixed(1)}" x2="${right}" y2="${y(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="2" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>${dots}${endLabels}</svg><aside class="trend-comparison" aria-label="Score comparison"><div class="trend-comparison-tile"><span>Your score</span><strong>${Math.round(current)}</strong><small>out of 100</small></div><div class="trend-comparison-tile"><span>${escapeHtml(usePrevious ? "Previous scan" : "Typical home")}</span><strong>${Math.round(comparison)}</strong><small>out of 100</small></div></aside>`;
-    target.setAttribute("aria-label", "Health score area chart and comparison scores");
+    const latDots = coords
+      .filter((pt) => pt.latY !== null)
+      .map((pt) => `<circle cx="${pt.x.toFixed(1)}" cy="${pt.latY.toFixed(1)}" r="2.75" fill="var(--warn-solid)" stroke="var(--card)" stroke-width="1"></circle>`)
+      .join("");
+
+    const dots = coords.map((item) =>
+      `<circle cx="${item.x.toFixed(1)}" cy="${item.y.toFixed(1)}" r="3.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5"></circle>`
+    ).join("");
+
+    const endLabels = [coords[0], coords[coords.length - 1]].map((item, index) =>
+      `<text x="${index ? right : left}" y="${height - 7}" text-anchor="${index ? "end" : "start"}" fill="var(--text-tertiary)" font-size="11">${escapeHtml(item.timestamp ? formatDate(item.timestamp) : "Scan")}</text>`
+    ).join("");
+
+    target.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Health score &amp; latency trend</title><desc id="trend-svg-desc">Recent health scores compared with ${escapeHtml(comparisonLabel)} at ${Math.round(comparison)}.</desc><defs><linearGradient id="trend-score-gradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity=".22"></stop><stop offset="100%" stop-color="var(--primary)" stop-opacity=".02"></stop></linearGradient></defs>${grid}<line x1="${left}" y1="${yScore(comparison).toFixed(1)}" x2="${right}" y2="${yScore(comparison).toFixed(1)}" stroke="var(--chart-secondary)" stroke-width="1.5" stroke-dasharray="6 5"></line><path d="${area}" fill="url(#trend-score-gradient)"></path><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>${latPaths}${latDots}${dots}<line class="trend-crosshair" x1="0" y1="${top}" x2="0" y2="${bottom}" stroke="var(--text-tertiary)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"></line><circle class="trend-focus-dot" cx="0" cy="0" r="4.5" fill="var(--primary)" stroke="var(--card)" stroke-width="2" visibility="hidden"></circle>${endLabels}</svg><div class="live-chart-readout" hidden></div>`;
+    target.setAttribute("aria-label", "Health score and latency trend chart");
+
+    const svg = target.querySelector("svg");
+    const crosshair = target.querySelector(".trend-crosshair");
+    const focusDot = target.querySelector(".trend-focus-dot");
+    const readout = target.querySelector(".live-chart-readout");
+    if (svg && coords.length) {
+      svg.addEventListener("mousemove", (event) => {
+        const svgRect = svg.getBoundingClientRect();
+        const relX = event.clientX - svgRect.left;
+        let nearest = coords[0];
+        let bestDist = Math.abs(relX - nearest.x);
+        for (let i = 1; i < coords.length; i += 1) {
+          const dist = Math.abs(relX - coords[i].x);
+          if (dist < bestDist) {
+            bestDist = dist;
+            nearest = coords[i];
+          }
+        }
+        crosshair.setAttribute("x1", nearest.x.toFixed(1));
+        crosshair.setAttribute("x2", nearest.x.toFixed(1));
+        crosshair.setAttribute("visibility", "visible");
+        focusDot.setAttribute("cx", nearest.x.toFixed(1));
+        focusDot.setAttribute("cy", nearest.y.toFixed(1));
+        focusDot.setAttribute("visibility", "visible");
+
+        const latText = nearest.latency === null ? "" : ` · ${formatNumber(nearest.latency)} ms`;
+        const dateText = nearest.timestamp ? ` · ${formatShortTime(nearest.timestamp)}` : "";
+        readout.textContent = `Score ${Math.round(nearest.score)}${latText}${dateText}`;
+        readout.hidden = false;
+        const tipWidth = readout.offsetWidth || 130;
+        const tipLeft = clamp(nearest.x - tipWidth / 2, 8, Math.max(8, width - tipWidth - 8));
+        const tipTop = clamp(nearest.y - 32, 6, Math.max(6, bottom - 28));
+        readout.style.transform = `translate(${Math.round(tipLeft)}px, ${Math.round(tipTop)}px)`;
+      });
+      svg.addEventListener("mouseleave", () => {
+        crosshair.setAttribute("visibility", "hidden");
+        focusDot.setAttribute("visibility", "hidden");
+        readout.hidden = true;
+      });
+    }
   }
 
   function smoothPath(points) {
@@ -695,70 +1226,16 @@
       row.append(glyph, copy);
       list.append(row);
     });
-    setPill(statePill, `${messages.length} ${messages.length === 1 ? "finding" : "findings"}`, worstTone);
+    setPill(statePill, `${messages.length} ${messages.length === 1 ? "finding" : "findings"}`, "neutral");
   }
 
   function renderActions() {
     const container = document.getElementById("recommended-actions");
+    if (!container) return;
     const emptyState = document.getElementById("actions-empty-state");
     const hasScan = Boolean(latestScan);
-    emptyState.hidden = hasScan;
+    if (emptyState) emptyState.hidden = hasScan;
     container.hidden = !hasScan;
-    if (!hasScan) return;
-    container.replaceChildren();
-    const recommendations = actionPlan.recommendations;
-    if (!Array.isArray(recommendations) || !recommendations.length) {
-      const row = document.createElement("div");
-      row.className = "insight-row insight-ok";
-      row.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No action is needed based on this scan.</span>`;
-      container.append(row);
-      return;
-    }
-    const actions = recommendations.filter((item) => item && item.severity !== "Info").slice(0, 3);
-    if (!actions.length) {
-      const row = document.createElement("div");
-      row.className = "insight-row insight-ok";
-      row.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>You're all set. Nothing needs your attention right now.</span>`;
-      container.append(row);
-      return;
-    }
-    actions.forEach((action) => {
-      const severity = String(action.severity || "Info").toLowerCase();
-      const tone = severity === "high" ? "bad" : severity === "medium" ? "warn" : "info";
-      const title = `${action.title || ""} ${action.fix_step || ""}`.toLowerCase();
-      const page = action.port !== undefined || /open port|telnet|smb|remote desktop|security/.test(title)
-        ? "security"
-        : /router|gateway|internet|isp|dns|adapter|connection/.test(title)
-          ? "ping-test" : "devices";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "action-row";
-      button.dataset.pageTarget = page;
-      const badge = document.createElement("span");
-      badge.className = `action-icon action-icon-${tone}`;
-      badge.innerHTML = icon(severity === "high" ? "x-circle" : severity === "medium" ? "alert-triangle" : "help-circle");
-      const copy = document.createElement("span");
-      copy.className = "action-copy";
-      const heading = document.createElement("strong");
-      heading.textContent = String(action.title || action.fix_step || "Recommended action");
-      const detail = document.createElement("span");
-      detail.textContent = String(action.explanation || action.fix_step || "Review this item on your local network.");
-      copy.append(heading, detail);
-      const chevron = document.createElement("span");
-      chevron.className = "action-chevron-wrap";
-      chevron.setAttribute("aria-hidden", "true");
-      chevron.innerHTML = icon("chevron-right", "icon action-chevron");
-      button.append(badge, copy, chevron);
-      button.addEventListener("click", () => {
-        navigateToPage(page);
-        if (page === "ping-test") runTroubleshoot();
-        if (page === "security" && action.ip_address) {
-          document.getElementById("security-device").value = String(action.ip_address);
-          startPortScan(String(action.ip_address));
-        }
-      });
-      container.append(button);
-    });
   }
 
   function getFocusableElements(container) {
@@ -918,6 +1395,7 @@
     });
     const mainContent = document.getElementById("main-content");
     if (mainContent) mainContent.scrollTop = 0;
+    if (name === "dashboard") requestAnimationFrame(() => renderTrend());
     if (name === "devices") requestAnimationFrame(refreshDeviceTruncationTooltips);
     if (name === "ping-test") requestAnimationFrame(() => renderLiveChart());
   }
@@ -1085,8 +1563,9 @@
       const subNode = identity.querySelector(".device-subname");
       const badge = identity.querySelector(".new-device-badge");
       const nicknameText = device.nickname ? String(device.nickname).trim() : "";
-      const hostnameText = device.hostname && device.hostname !== "Unknown" ? String(device.hostname).trim() : "";
-      const displayName = String(nicknameText || hostnameText || ip || "Unknown device");
+      const rawHostname = String(device.hostname || "").trim();
+      const hostnameText = !PLACEHOLDER_DEVICE_NAMES.has(rawHostname.toLowerCase()) ? rawHostname : "";
+      const displayName = resolveDeviceName(device);
       nameNode.textContent = displayName;
       nameNode.dataset.fullText = displayName;
       if (nicknameText && hostnameText && nicknameText !== hostnameText) {
@@ -1103,7 +1582,8 @@
       cells[3].textContent = mac || "—";
       cells[3].dataset.fullText = mac || "";
 
-      const vendorText = String(device.vendor || "Unknown Vendor");
+      const rawVendor = String(device.vendor || "").trim();
+      const vendorText = !PLACEHOLDER_DEVICE_NAMES.has(rawVendor.toLowerCase()) ? rawVendor : "Unidentified vendor";
       const vendorSpan = cells[4].querySelector(".vendor-text");
       vendorSpan.textContent = vendorText;
       vendorSpan.dataset.fullText = vendorText;
@@ -1145,6 +1625,14 @@
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           openDeviceInspector(device, row);
+          return;
+        }
+        if (event.key === "ArrowDown" && row.nextElementSibling) {
+          event.preventDefault();
+          row.nextElementSibling.focus();
+        } else if (event.key === "ArrowUp" && row.previousElementSibling) {
+          event.preventDefault();
+          row.previousElementSibling.focus();
         }
       });
       body.append(row);
@@ -1289,10 +1777,10 @@
     }
     const items = ports.map((port) => ({
       port,
-      ...(PORT_DETAILS[port] || { service: "Unknown service", risk: "Info" }),
+      ...(PORT_DETAILS[port] || { service: "Open service", risk: "Info" }),
     })).sort((a, b) => riskRank(a.risk) - riskRank(b.risk) || a.port - b.port);
     const hasConcern = items.some((item) => item.risk === "High" || item.risk === "Medium");
-    setPill(statePill, `${items.length} open`, hasConcern ? "warn" : "ok");
+    setPill(statePill, `${items.length} open`, hasConcern ? "warn" : "neutral");
     items.forEach((item) => {
       const row = document.createElement("div");
       row.className = "inspector-port-row";
@@ -1320,7 +1808,7 @@
     };
     const iconBox = document.getElementById("inspector-type-icon");
     if (iconBox) iconBox.innerHTML = icon(type);
-    const displayName = String(device.nickname || device.hostname || device.ip_address || "Device");
+    const displayName = resolveDeviceName(device);
     setText("inspector-title", displayName);
     const status = String(device.status || "Healthy");
     setPill(document.getElementById("inspector-status-pill"), status, statusStyle(status).tone);
@@ -1337,11 +1825,15 @@
       const average = number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms);
       const maximum = number(device.max_latency_ms ?? device.max_latency);
       const loss = number(device.packet_loss_pct ?? device.packet_loss);
+      const rawHostname = String(device.hostname || "").trim();
+      const hostnameDisplay = !PLACEHOLDER_DEVICE_NAMES.has(rawHostname.toLowerCase()) ? rawHostname : "—";
+      const rawVendor = String(device.vendor || "").trim();
+      const vendorDisplay = !PLACEHOLDER_DEVICE_NAMES.has(rawVendor.toLowerCase()) ? rawVendor : "Unidentified vendor";
       [
-        ["Hostname", device.hostname || "Unknown", false],
+        ["Hostname", hostnameDisplay, false],
         ["IP address", device.ip_address || "—", true],
         ["MAC address", device.mac_address || "—", true],
-        ["Vendor", device.vendor || "Unknown Vendor", false],
+        ["Vendor", vendorDisplay, false],
         ["Type", typeNames[type] || "Local device", false],
         ["Role", device.device_role || "Local Device", false],
         ["Avg latency", average === null ? "—" : `${formatNumber(average)} ms`, false],
@@ -1554,36 +2046,286 @@
     }
   }
 
-  function renderReports() {
-    const score = scoreValue();
-    setText("report-health", score === null ? "— / 100" : `${Math.round(score)} / 100`);
-    setText("report-device-count", latestScan ? String(devices.length) : "—");
-    const riskyCount = devices.filter((device) => {
+  function scanKeyOf(scan) {
+    if (!scan || typeof scan !== "object") return "";
+    const key = scan.scan_id ?? scan.id ?? "";
+    return key === null || key === undefined ? "" : String(key);
+  }
+
+  function scanLatencyAverage(scan) {
+    if (!scan || typeof scan !== "object") return null;
+    const direct = number(scan.avg_latency ?? scan.avg_latency_ms);
+    if (direct !== null) return direct;
+    const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
+    const latencies = scanDevices
+      .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
+      .filter((v) => v !== null);
+    return latencies.length
+      ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length
+      : null;
+  }
+
+  function scanLossAverage(scan) {
+    if (!scan || typeof scan !== "object") return null;
+    const direct = number(scan.packet_loss ?? scan.packet_loss_pct);
+    if (direct !== null) return direct;
+    const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
+    const losses = scanDevices
+      .map((d) => number(d && (d.packet_loss_pct ?? d.packet_loss)))
+      .filter((v) => v !== null);
+    return losses.length
+      ? losses.reduce((sum, value) => sum + value, 0) / losses.length
+      : null;
+  }
+
+  function countRiskyDevices(list) {
+    return (Array.isArray(list) ? list : []).filter((device) => {
       const status = String(device.status || "").toLowerCase();
       const ports = normalizePorts(device.open_ports);
       const hasRiskyPort = ports.some((port) => PORT_DETAILS[port] && PORT_DETAILS[port].risk !== "Info");
       return status === "slow" || status === "unreachable" || hasRiskyPort;
     }).length;
-    setText("report-risk-count", latestScan ? String(riskyCount) : "—");
-    setText("report-last-scan", latestScan ? formatDate(latestScan.timestamp || latestScan.started_at) : "Not yet scanned");
-    setText("report-local-ip", (networkInfo && networkInfo.ip_address) || "Not available");
-    setText("report-subnet", latestScan && (latestScan.subnet || latestScan.network) || (networkInfo && networkInfo.subnet) || "Not available");
-    setPill(document.getElementById("report-state"), latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
-    setPill(document.getElementById("report-preview-state"), latestScan ? "Updated from latest scan" : "No scan yet", latestScan ? "ok" : "neutral");
+  }
+
+  function scrubUnknownDeviceNames(text, scanDevices) {
+    let cleaned = String(text || "");
+    if (!/\bUnknown\b/i.test(cleaned)) return cleaned;
+    const list = Array.isArray(scanDevices) ? scanDevices : devices;
+    for (const dev of list) {
+      const ip = String(dev && dev.ip_address || "").trim();
+      if (!ip) continue;
+      if (cleaned.includes(ip)) {
+        const resolved = resolveDeviceName(dev);
+        cleaned = cleaned.replace(new RegExp(`\\bUnknown\\s*(?=\\(${ip.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\))`, "gi"), `${resolved} `);
+      }
+    }
+    return cleaned.replace(/\bUnknown device\b/gi, "Unnamed device").replace(/\bUnknown\b/g, "Unnamed device");
+  }
+
+  function buildLocalReportSnapshot(scan) {
+    if (!scan || typeof scan !== "object") return null;
+    const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
+    const key = scanKeyOf(scan);
+    const idx = scanHistory.findIndex((entry) => scanKeyOf(entry) === key);
+    const prevEntry = idx >= 0 && idx + 1 < scanHistory.length ? scanHistory[idx + 1] : null;
+    const currentScore = number(scan.health_score) ?? (scan === latestScan ? scoreValue() : null);
+    const prevScore = prevEntry ? number(prevEntry.health_score) : null;
+    const currentLat = scanLatencyAverage(scan);
+    const prevLat = prevEntry ? scanLatencyAverage(prevEntry) : null;
+    const currentLoss = scanLossAverage(scan);
+    const newCount = scanDevices.filter((d) => d && d.is_new).length;
+    let comparisonText = newCount
+      ? `First recorded scan · ${newCount} new ${pluralize(newCount, "device")}`
+      : "First recorded baseline scan.";
+    if (prevEntry) {
+      const parts = [];
+      if (currentScore !== null && prevScore !== null) {
+        const delta = Math.round(currentScore) - Math.round(prevScore);
+        parts.push(`Score ${delta > 0 ? `+${delta}` : delta}`);
+      }
+      parts.push(`${newCount} new ${pluralize(newCount, "device")}`);
+      if (currentLat !== null && prevLat !== null) {
+        const latDelta = currentLat - prevLat;
+        parts.push(`${latDelta > 0 ? "+" : ""}${formatNumber(latDelta)} ms avg latency`);
+      }
+      comparisonText = parts.join(" · ");
+    } else if (scan === latestScan && latestScanComparison && latestScanComparison.summary_text) {
+      comparisonText = String(latestScanComparison.summary_text);
+    }
+    const localActions = scan === latestScan && Array.isArray(actionPlan.top_actions)
+      ? actionPlan.top_actions
+      : [];
+    return {
+      status: "ok",
+      scan,
+      stats: {
+        device_count: scanDevices.length,
+        average_latency_ms: currentLat,
+        average_packet_loss: currentLoss,
+        risk_count: countRiskyDevices(scanDevices),
+      },
+      action_plan: {
+        health: { score: currentScore },
+        top_actions: localActions,
+      },
+      comparison: {
+        has_previous: Boolean(prevEntry || (scan === latestScan && latestScanComparison && latestScanComparison.has_previous)),
+        summary_text: comparisonText,
+      },
+      network_info: {
+        ip_address: (networkInfo && networkInfo.ip_address) || "",
+        subnet: scan.subnet || scan.network || (networkInfo && networkInfo.subnet) || "",
+        gateway_ip: (networkInfo && networkInfo.gateway_ip) || "",
+      },
+    };
+  }
+
+  function renderReportsSparkline() {
+    const container = document.getElementById("reports-sparkline");
+    const meta = document.getElementById("reports-sparkline-meta");
+    if (!container) return;
+    const points = scanHistory
+      .slice(0, 16)
+      .map((entry) => ({
+        score: number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null),
+        ts: String(entry.timestamp || entry.started_at || ""),
+      }))
+      .filter((item) => item.score !== null)
+      .reverse();
+    if (!points.length) {
+      container.innerHTML = "";
+      if (meta) meta.textContent = "No scores yet";
+      return;
+    }
+    const scores = points.map((p) => clamp(p.score, 0, 100));
+    const minScore = Math.min(...scores);
+    const maxScore = Math.max(...scores);
+    if (meta) {
+      meta.textContent = points.length === 1
+        ? `${Math.round(scores[0])} / 100`
+        : `${Math.round(minScore)}–${Math.round(maxScore)} range`;
+    }
+    const w = 240;
+    const h = 44;
+    const padX = 4;
+    const padY = 6;
+    const spanY = Math.max(20, maxScore - minScore);
+    const coords = points.map((pt, idx) => {
+      const x = points.length === 1
+        ? w / 2
+        : padX + (idx / (points.length - 1)) * (w - padX * 2);
+      const norm = (clamp(pt.score, 0, 100) - Math.max(0, minScore - 5)) / Math.max(25, spanY + 10);
+      const y = h - padY - clamp(norm, 0, 1) * (h - padY * 2);
+      return { x, y };
+    });
+    const linePath = coords.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const areaPath = coords.length > 1
+      ? `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${(h - 2).toFixed(1)} L${coords[0].x.toFixed(1)},${(h - 2).toFixed(1)} Z`
+      : "";
+    const dots = coords.map((p, idx) => {
+      const isLast = idx === coords.length - 1;
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isLast ? 3 : 2}" fill="var(--primary)"></circle>`;
+    }).join("");
+    container.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${areaPath ? `<path d="${areaPath}" fill="var(--primary-soft)"></path>` : ""}<path d="${linePath}" fill="none" stroke="var(--primary)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></path>${dots}</svg>`;
+  }
+
+  function renderReportHistoryList() {
+    const list = document.getElementById("report-history-list");
+    const countNode = document.getElementById("report-history-count");
+    if (!list) return;
+    const entries = scanHistory.length ? scanHistory : (latestScan ? [latestScan] : []);
+    if (countNode) {
+      countNode.textContent = `${entries.length} ${pluralize(entries.length, "scan")}`;
+    }
+    list.replaceChildren();
+    entries.forEach((entry) => {
+      const entryKey = scanKeyOf(entry);
+      const isActive = entryKey && selectedReportScanId !== null
+        ? entryKey === String(selectedReportScanId)
+        : entry === entries[0];
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `history-row-btn${isActive ? " is-active" : ""}`;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(isActive));
+
+      const copy = document.createElement("div");
+      copy.className = "history-row-copy";
+      const timestamp = document.createElement("strong");
+      timestamp.textContent = formatDate(entry.timestamp || entry.started_at);
+      const entryDevices = Array.isArray(entry.devices) ? entry.devices : [];
+      const meta = document.createElement("span");
+      const subnetText = entry.subnet || entry.network || "Local network";
+      meta.textContent = `${subnetText} · ${entryDevices.length} ${pluralize(entryDevices.length, "device")}`;
+      copy.append(timestamp, meta);
+
+      const metrics = document.createElement("div");
+      metrics.className = "history-row-metrics";
+      const rawScore = number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null);
+      const scoreSpan = document.createElement("span");
+      scoreSpan.className = "history-score";
+      scoreSpan.textContent = rawScore === null ? "— / 100" : `${Math.round(clamp(rawScore, 0, 100))} / 100`;
+      const avgLatency = scanLatencyAverage(entry);
+      const latencySpan = document.createElement("span");
+      latencySpan.className = "history-latency";
+      latencySpan.textContent = avgLatency === null ? "— ms" : `${formatNumber(avgLatency)} ms`;
+      metrics.append(scoreSpan, latencySpan);
+
+      btn.append(copy, metrics);
+      btn.addEventListener("click", () => {
+        if (entryKey) selectReportScan(entryKey);
+      });
+      li.append(btn);
+      list.append(li);
+    });
+  }
+
+  function renderReportDocument(report) {
+    if (!report || !report.scan) return;
+    const scan = report.scan;
+    const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
+    const stats = report.stats || {};
+    const plan = report.action_plan || {};
+    const info = report.network_info || {};
+    const comparison = report.comparison || {};
+    const isLatest = !latestScan || scanKeyOf(scan) === scanKeyOf(latestScan);
+    const stampText = formatDate(scan.timestamp || scan.started_at);
+    setText("report-preview-caption", `${isLatest ? "From latest scan" : "From historical scan"} · ${stampText}`);
+    setText("report-state", isLatest ? "Latest scan" : "Historical scan");
+
+    const rawScore = number(plan.health && plan.health.score)
+      ?? number(scan.health_score)
+      ?? (isLatest ? scoreValue() : null);
+    const ring = document.getElementById("report-ring-progress");
+    const ringCirc = 251.33;
+    if (rawScore === null) {
+      setText("report-health", "—");
+      setText("report-health-label", "/ 100");
+      if (ring) {
+        ring.style.strokeDashoffset = String(ringCirc);
+        ring.style.stroke = "var(--primary)";
+      }
+    } else {
+      const clamped = Math.round(clamp(rawScore, 0, 100));
+      const band = scoreBand(clamped, isLatest ? latestRadarAxes : null);
+      const reportLabel = String((plan.health && plan.health.label) || band.label);
+      const reportTone = String((plan.health && plan.health.tone) || band.tone);
+      const ringColor = reportTone === "ok"
+        ? "var(--ok-solid)"
+        : reportTone === "warn"
+          ? "var(--warn-solid)"
+          : "var(--bad-solid)";
+      setText("report-health", String(clamped));
+      setText("report-health-label", `/ 100 · ${reportLabel}`);
+      if (ring) {
+        ring.style.strokeDashoffset = (ringCirc * (1 - clamped / 100)).toFixed(2);
+        ring.style.stroke = ringColor;
+      }
+    }
+
+    const deviceCount = number(stats.device_count) ?? scanDevices.length;
+    const avgLat = number(stats.average_latency_ms) ?? scanLatencyAverage(scan);
+    const avgLoss = number(stats.average_packet_loss) ?? scanLossAverage(scan);
+    const riskCount = number(stats.risk_count) ?? countRiskyDevices(scanDevices);
+    setText("report-device-count", String(deviceCount));
+    setText("report-avg-latency", avgLat === null ? "—" : `${formatNumber(avgLat)} ms`);
+    setText("report-avg-loss", avgLoss === null ? "—" : `${formatNumber(avgLoss)}%`);
+    setText("report-risk-count", String(riskCount));
+
+    const compLine = comparison.has_previous
+      ? `Compared to previous scan: ${comparison.summary_text || "No change recorded."}`
+      : String(comparison.summary_text || "First recorded baseline scan.");
+    setText("report-comparison-line", compLine);
 
     const topActionsList = document.getElementById("report-top-actions");
     if (topActionsList) {
       topActionsList.replaceChildren();
-      const topActions = Array.isArray(actionPlan.top_actions) ? actionPlan.top_actions.slice(0, 3) : [];
-      if (!latestScan) {
-        const emptyItem = document.createElement("li");
-        emptyItem.className = "is-empty";
-        emptyItem.textContent = "Run a scan to generate prioritized actions.";
-        topActionsList.append(emptyItem);
-      } else if (topActions.length) {
+      const topActions = Array.isArray(plan.top_actions) ? plan.top_actions.slice(0, 3) : [];
+      if (topActions.length) {
         topActions.forEach((step) => {
           const item = document.createElement("li");
-          item.textContent = String(step);
+          item.textContent = scrubUnknownDeviceNames(step, scanDevices);
           topActionsList.append(item);
         });
       } else {
@@ -1594,61 +2336,67 @@
       }
     }
 
-    renderHistory();
-    renderGlossary();
+    const routerDev = scanDevices.find((d) => d && (d.device_role === "Main Router" || d.device_type === "router"));
+    setText("report-local-ip", (info && info.ip_address) || (networkInfo && networkInfo.ip_address) || "Not available");
+    setText("report-subnet", scan.subnet || scan.network || info.subnet || (networkInfo && networkInfo.subnet) || "Not available");
+    setText("report-gateway-ip", info.gateway_ip || (networkInfo && networkInfo.gateway_ip) || (routerDev && routerDev.ip_address) || "Not available");
+    setText("report-last-scan", stampText);
   }
 
-  function renderHistory() {
-    const empty = document.getElementById("report-history-empty");
-    const list = document.getElementById("report-history-list");
-    const countPill = document.getElementById("report-history-count");
-    if (!empty || !list) return;
-    const entries = scanHistory.slice(0, 5);
-    setPill(countPill, `${scanHistory.length} ${scanHistory.length === 1 ? "scan" : "scans"}`, entries.length ? "ok" : "neutral");
-    empty.hidden = entries.length > 0;
-    list.hidden = entries.length === 0;
-    if (!entries.length) return;
-    list.replaceChildren();
-    entries.forEach((entry) => {
-      const row = document.createElement("li");
-      row.className = "history-row";
-      const copy = document.createElement("div");
-      copy.className = "history-row-copy";
-      const timestamp = document.createElement("strong");
-      timestamp.textContent = formatDate(entry.timestamp || entry.started_at);
-      const entryDevices = Array.isArray(entry.devices) ? entry.devices : [];
-      const meta = document.createElement("span");
-      const subnetText = entry.subnet || entry.network || "Local network";
-      meta.textContent = `${subnetText} · ${entryDevices.length} ${entryDevices.length === 1 ? "device" : "devices"}`;
-      copy.append(timestamp, meta);
-
-      const metrics = document.createElement("div");
-      metrics.className = "history-row-metrics";
-      let avgLatency = number(entry.avg_latency ?? entry.avg_latency_ms);
-      if (avgLatency === null && entryDevices.length) {
-        const validLatencies = entryDevices
-          .map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms))
-          .filter((value) => value !== null);
-        if (validLatencies.length) {
-          avgLatency = validLatencies.reduce((sum, value) => sum + value, 0) / validLatencies.length;
-        }
+  async function selectReportScan(scanId) {
+    selectedReportScanId = scanId;
+    renderReportHistoryList();
+    const localMatch = scanHistory.find((entry) => scanKeyOf(entry) === String(scanId))
+      || (latestScan && scanKeyOf(latestScan) === String(scanId) ? latestScan : null);
+    if (localMatch) {
+      const localReport = buildLocalReportSnapshot(localMatch);
+      selectedReportData = localReport;
+      renderReportDocument(localReport);
+    }
+    const seq = ++reportRequestSeq;
+    try {
+      const bridge = window.pywebview && window.pywebview.api;
+      if (!bridge || typeof bridge.get_scan_report !== "function") return;
+      const remote = await bridge.get_scan_report(String(scanId));
+      if (seq !== reportRequestSeq) return;
+      if (remote && remote.status === "ok" && remote.scan) {
+        selectedReportData = remote;
+        renderReportDocument(remote);
       }
-      const latencySpan = document.createElement("span");
-      latencySpan.className = "history-latency";
-      latencySpan.textContent = avgLatency === null ? "— ms" : `${formatNumber(avgLatency)} ms`;
+    } catch (_error) {
+      // Keep local snapshot rendered cleanly if bridge call fails.
+    }
+  }
 
-      const rawScore = number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null);
-      const scorePill = document.createElement("span");
-      if (rawScore === null) {
-        setPill(scorePill, "— / 100", "neutral");
-      } else {
-        const roundedScore = Math.round(clamp(rawScore, 0, 100));
-        setPill(scorePill, `${roundedScore} / 100`, statusStyle(scoreLabel(roundedScore)).tone);
+  function renderReports() {
+    const emptyState = document.getElementById("reports-empty-state");
+    const workspace = document.getElementById("reports-workspace");
+    const entries = scanHistory.length ? scanHistory : (latestScan ? [latestScan] : []);
+    const hasReports = entries.length > 0;
+    if (emptyState) emptyState.hidden = hasReports;
+    if (workspace) workspace.hidden = !hasReports;
+    updateToolbarAvailability();
+    if (!hasReports) return;
+
+    if (!selectedReportScanId || !entries.some((entry) => scanKeyOf(entry) === String(selectedReportScanId))) {
+      selectedReportScanId = scanKeyOf(entries[0]);
+      selectedReportData = null;
+    }
+
+    renderReportsSparkline();
+    renderReportHistoryList();
+    if (selectedReportData && scanKeyOf(selectedReportData.scan) === String(selectedReportScanId)) {
+      renderReportDocument(selectedReportData);
+    } else {
+      const activeScan = entries.find((entry) => scanKeyOf(entry) === String(selectedReportScanId)) || entries[0];
+      const fallbackReport = buildLocalReportSnapshot(activeScan);
+      renderReportDocument(fallbackReport);
+      const activeKey = scanKeyOf(activeScan);
+      if (activeKey && window.pywebview && window.pywebview.api && typeof window.pywebview.api.get_scan_report === "function") {
+        selectReportScan(activeKey);
       }
-      metrics.append(latencySpan, scorePill);
-      row.append(copy, metrics);
-      list.append(row);
-    });
+    }
+    renderGlossary();
   }
 
   function renderGlossary() {
@@ -1668,182 +2416,552 @@
     });
   }
 
-  function renderSecurityConnectivityAlerts() {
-    const container = document.getElementById("security-connectivity-list");
-    const statePill = document.getElementById("security-connectivity-state");
-    if (!container) return;
-    container.replaceChildren();
-    if (!latestScan) {
-      setPill(statePill, "Waiting for scan", "neutral");
-      const emptyCopy = document.createElement("p");
-      emptyCopy.className = "card-description";
-      emptyCopy.textContent = "Run a scan to check for weak connectivity alerts and unreachable hosts.";
-      container.append(emptyCopy);
-      return;
-    }
-    const recommendations = Array.isArray(actionPlan.recommendations) ? actionPlan.recommendations : [];
-    const connectivityItems = recommendations.filter((item) => {
-      if (!item || typeof item !== "object") return false;
-      const title = String(item.title || "");
-      return title.startsWith("Weak connection:") || title.startsWith("Device not responding:");
-    });
-    if (!connectivityItems.length) {
-      setPill(statePill, "All clear", "ok");
-      const clearRow = document.createElement("div");
-      clearRow.className = "insight-row insight-ok";
-      const marker = document.createElement("span");
-      marker.className = "insight-symbol";
-      marker.setAttribute("aria-hidden", "true");
-      marker.innerHTML = icon("check-circle");
-      const msg = document.createElement("span");
-      msg.textContent = "No weak connections or unreachable hosts were detected in the latest scan.";
-      clearRow.append(marker, msg);
-      container.append(clearRow);
-      return;
-    }
-    const hasHigh = connectivityItems.some((item) => String(item.severity || "").toLowerCase() === "high");
-    setPill(statePill, `${connectivityItems.length} ${pluralize(connectivityItems.length, "alert")}`, hasHigh ? "bad" : "warn");
-    connectivityItems.forEach((item) => {
-      const severity = String(item.severity || "Medium");
-      const tone = severity.toLowerCase() === "high" ? "bad" : "warn";
-      const row = document.createElement("article");
-      row.className = `finding-row finding-${tone}`;
-      const marker = document.createElement("span");
-      marker.className = `finding-icon finding-icon-${tone}`;
-      marker.innerHTML = icon(tone === "bad" ? "x-circle" : "alert-triangle");
-      const copy = document.createElement("div");
-      copy.className = "finding-copy";
-      const titleRow = document.createElement("div");
-      titleRow.className = "finding-heading";
-      const title = document.createElement("strong");
-      title.textContent = String(item.title || "Connectivity alert");
-      const risk = document.createElement("span");
-      setPill(risk, tone === "bad" ? "Unreachable" : "Weak link", tone);
-      titleRow.append(title, risk);
-      const detailsPanel = document.createElement("div");
-      detailsPanel.className = "finding-details";
-      [
-        ["What this means", String(item.explanation || "")],
-        ["How to fix it", String(item.fix_step || "")],
-      ].forEach(([label, text]) => {
-        if (!text) return;
-        const detail = document.createElement("div");
-        detail.className = "finding-detail";
-        const detailLabel = document.createElement("strong");
-        detailLabel.textContent = label;
-        const description = document.createElement("p");
-        description.textContent = text;
-        detail.append(detailLabel, description);
-        detailsPanel.append(detail);
-      });
-      copy.append(titleRow, detailsPanel);
-      row.append(marker, copy);
-      container.append(row);
-    });
+  function securitySeverityMeta(severity) {
+    const normalized = String(severity || "Info").toLowerCase();
+    if (normalized === "high") return { key: "high", label: "High", dotClass: "sev-dot-high", glyph: "● High" };
+    if (normalized === "medium") return { key: "medium", label: "Medium", dotClass: "sev-dot-medium", glyph: "▲ Medium" };
+    return { key: "info", label: "Info", dotClass: "sev-dot-info", glyph: "● Info" };
   }
 
-  function renderSecurity() {
-    renderSecurityConnectivityAlerts();
-    const list = document.getElementById("port-findings");
-    const empty = document.getElementById("security-empty-state");
+  function splitFixSteps(text) {
+    const cleaned = String(text || "").trim();
+    if (!cleaned) return ["Review this device's settings and re-run a scan to confirm."];
+    const parts = cleaned
+      .split(/(?<=[.!?])\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return parts.length ? parts : [cleaned];
+  }
+
+  function buildSecurityFindings() {
     const select = document.getElementById("security-device");
-    const selected = select.value;
-    const newDevices = devices.filter((device) => device.is_new);
-    document.getElementById("security-new-devices").hidden = newDevices.length === 0;
-    setText("new-device-heading", `${newDevices.length} new ${pluralize(newDevices.length, "device")}`);
+    const selected = select ? select.value : "";
     const saved = devices.filter((device) => Array.isArray(device.open_ports) && device.open_ports.length);
-    let result = null;
+    let portResult = null;
     if (selected && securityResults.has(selected)) {
-      result = { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) };
+      portResult = { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) };
     } else if (selected) {
       const matched = saved.find((device) => device.ip_address === selected);
       if (matched) {
-        result = { ip: matched.ip_address, name: matched.nickname || matched.hostname || matched.ip_address, ports: matched.open_ports };
+        portResult = { ip: matched.ip_address, name: resolveDeviceName(matched), ports: matched.open_ports };
       }
     } else if (saved.length) {
       const firstIp = String(saved[0].ip_address || "");
-      if (firstIp && Array.from(select.options).some((option) => option.value === firstIp)) {
+      if (select && firstIp && Array.from(select.options).some((option) => option.value === firstIp)) {
         select.value = firstIp;
       }
-      result = { ip: firstIp, name: saved[0].nickname || saved[0].hostname || firstIp, ports: saved[0].open_ports };
+      portResult = { ip: firstIp, name: resolveDeviceName(saved[0]), ports: saved[0].open_ports };
     }
-    if (!result) {
-      list.hidden = true;
-      empty.hidden = false;
-      ["high-risk-count", "medium-risk-count", "info-risk-count"].forEach((id) => setText(id, "—"));
-      setPill(document.getElementById("security-state"), "Not checked", "neutral");
-      return;
-    }
-    const details = normalizePorts(result.ports).map((port) => ({
-      port,
-      ...(PORT_DETAILS[port] || {
-        service: "Unknown service",
-        risk: "Info",
-        meaning: "A service is accepting connections on this port. Its purpose depends on the device and its settings.",
-        fix: "Check the device's settings if you don't recognize this service. Disable it if you don't need it.",
-      }),
-    }));
-    const high = details.filter((item) => item.risk === "High").length;
-    const medium = details.filter((item) => item.risk === "Medium").length;
-    const info = details.length - high - medium;
-    setText("high-risk-count", String(high));
-    setText("medium-risk-count", String(medium));
-    setText("info-risk-count", String(info));
-    setPill(document.getElementById("security-state"), high || medium ? "Review findings" : "All clear", high || medium ? "warn" : "ok");
-    empty.hidden = true;
-    list.hidden = false;
-    list.replaceChildren();
-    if (!details.length) {
-      const clear = document.createElement("div");
-      clear.className = "insight-row insight-ok";
-      const marker = document.createElement("span");
-      marker.className = "insight-symbol";
-      marker.innerHTML = icon("check-circle");
-      const message = document.createElement("span");
-      message.textContent = `No common open ports were found on ${result.name}.`;
-      clear.append(marker, message);
-      list.append(clear);
-      return;
-    }
-    details.sort((a, b) => riskRank(a.risk) - riskRank(b.risk) || a.port - b.port);
-    details.forEach((item) => {
-      const tone = item.risk === "High" ? "bad" : item.risk === "Medium" ? "warn" : "info";
-      const row = document.createElement("article");
-      row.className = `finding-row finding-${tone}`;
-      const marker = document.createElement("span");
-      marker.className = `finding-icon finding-icon-${tone}`;
-      marker.innerHTML = icon(tone === "bad" ? "x-circle" : tone === "warn" ? "alert-triangle" : "info-circle");
-      const copy = document.createElement("div");
-      copy.className = "finding-copy";
-      const titleRow = document.createElement("div");
-      titleRow.className = "finding-heading";
-      const title = document.createElement("strong");
-      title.textContent = `${item.service} · Port ${item.port}`;
-      const risk = document.createElement("span");
-      setPill(risk, `${item.risk} risk`, tone);
-      titleRow.append(title, risk);
-      const device = document.createElement("span");
-      device.className = "finding-device";
-      device.textContent = result.name;
-      const detailsPanel = document.createElement("div");
-      detailsPanel.className = "finding-details";
-      [
-        ["What this means", item.meaning],
-        ["How to fix it", item.fix],
-      ].forEach(([label, text]) => {
-        const detail = document.createElement("div");
-        detail.className = "finding-detail";
-        const detailLabel = document.createElement("strong");
-        detailLabel.textContent = label;
-        const description = document.createElement("p");
-        description.textContent = text;
-        detail.append(detailLabel, description);
-        detailsPanel.append(detail);
+
+    const findings = [];
+    const seenKeys = new Set();
+
+    if (portResult) {
+      normalizePorts(portResult.ports).forEach((port) => {
+        const meta = PORT_DETAILS[port] || {
+          service: "Open service",
+          risk: "Info",
+          meaning: "A service is accepting connections on this port. Its purpose depends on the device and its settings.",
+          fix: "Check the device's settings if you don't recognize this service. Disable it if you don't need it.",
+        };
+        const dedupeKey = `port:${portResult.ip}:${port}`;
+        seenKeys.add(dedupeKey);
+        const sev = meta.risk === "High" ? "High" : meta.risk === "Medium" ? "Medium" : "Info";
+        findings.push({
+          key: dedupeKey,
+          kind: "port",
+          ip: portResult.ip,
+          port,
+          severity: sev,
+          problem: `${meta.service} open on port ${port}`,
+          context: `${portResult.name} · ${portResult.ip}`,
+          meaning: meta.meaning,
+          fixSummary: meta.fix,
+          steps: [
+            ...splitFixSteps(meta.fix),
+            "After updating settings, click Re-check port below to verify it is closed.",
+          ],
+          expected: expectedFindings.has(dedupeKey),
+        });
       });
-      copy.append(titleRow, device, detailsPanel);
-      row.append(marker, copy);
+    }
+
+    const recommendations = Array.isArray(actionPlan.recommendations) ? actionPlan.recommendations : [];
+    recommendations.forEach((rec) => {
+      if (!rec || typeof rec !== "object") return;
+      const rawSev = String(rec.severity || "Info");
+      const severity = rawSev.toLowerCase() === "high" ? "High" : rawSev.toLowerCase() === "medium" ? "Medium" : "Info";
+      const ip = String(rec.ip_address || "").trim();
+      const problemText = scrubUnknownDeviceNames(rec.title || "Network advisory", devices);
+      const dedupeKey = `rec:${rec.title || ""}:${ip}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      const fixText = scrubUnknownDeviceNames(rec.fix_step || "Review device settings and re-run scan.", devices);
+      findings.push({
+        key: dedupeKey,
+        kind: "recommendation",
+        ip,
+        port: null,
+        severity,
+        problem: problemText,
+        context: ip ? `${deviceName(ip)} · ${ip}` : "Local network",
+        meaning: scrubUnknownDeviceNames(rec.explanation || "Detected during your latest network scan.", devices),
+        fixSummary: fixText,
+        steps: splitFixSteps(fixText),
+        expected: expectedFindings.has(dedupeKey),
+      });
+    });
+
+    findings.sort((a, b) => riskRank(a.severity) - riskRank(b.severity));
+    return findings;
+  }
+
+  function renderSecurityPriorityCards(activeFindings) {
+    const container = document.getElementById("security-priority-list");
+    const countNode = document.getElementById("security-priority-state");
+    if (!container) return;
+    const top = activeFindings.slice(0, 3);
+    if (countNode) {
+      countNode.textContent = `${top.length} ${pluralize(top.length, "action")}`;
+    }
+    container.replaceChildren();
+    if (!top.length) {
+      const clearCard = document.createElement("div");
+      clearCard.className = "security-priority-clear";
+      clearCard.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No immediate priority actions needed based on active findings.</span>`;
+      container.append(clearCard);
+      return;
+    }
+
+    top.forEach((finding, index) => {
+      const meta = securitySeverityMeta(finding.severity);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `security-priority-card-item${selectedSecurityFindingKey === finding.key ? " is-selected" : ""}`;
+
+      const topBar = document.createElement("div");
+      topBar.className = "security-priority-card-top";
+      const num = document.createElement("span");
+      num.className = "security-priority-num";
+      num.textContent = String(index + 1);
+      const sev = document.createElement("span");
+      sev.className = "sev-indicator";
+      const dot = document.createElement("span");
+      dot.className = `sev-dot ${meta.dotClass}`;
+      dot.setAttribute("aria-hidden", "true");
+      sev.append(dot, document.createTextNode(meta.label));
+      topBar.append(num, sev);
+
+      const title = document.createElement("strong");
+      title.textContent = finding.problem;
+      const fix = document.createElement("p");
+      fix.textContent = finding.fixSummary;
+      card.append(topBar, title, fix);
+
+      card.addEventListener("click", () => {
+        const groupKey = meta.key;
+        securityGroupCollapsed[groupKey] = false;
+        selectedSecurityFindingKey = finding.key;
+        renderSecurity();
+        const row = document.querySelector(`.severity-finding-row[data-finding-key="${CSS.escape(finding.key)}"]`);
+        if (row && typeof row.scrollIntoView === "function") {
+          row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+      container.append(card);
+    });
+  }
+
+  function renderSecurityNewDevices() {
+    const section = document.getElementById("security-new-devices");
+    const list = document.getElementById("security-new-devices-list");
+    const newPill = document.getElementById("security-new-pill");
+    if (!section || !list) return;
+    const newDevices = devices.filter((device) => device.is_new);
+    section.hidden = newDevices.length === 0;
+    if (!newDevices.length) return;
+    setText("new-device-heading", `New / Unfamiliar Devices (${newDevices.length})`);
+    const untrustedCount = newDevices.filter((d) => !trustedDevices.has(deviceKey(d))).length;
+    if (newPill) {
+      newPill.textContent = untrustedCount ? `${untrustedCount} unverified` : "All trusted";
+    }
+    list.replaceChildren();
+    newDevices.forEach((device) => {
+      const key = deviceKey(device);
+      const isTrusted = trustedDevices.has(key);
+      const ip = String(device.ip_address || "");
+      const mac = String(device.mac_address || "No MAC recorded");
+      const rawVendor = String(device.vendor || "").trim();
+      const vendor = !PLACEHOLDER_DEVICE_NAMES.has(rawVendor.toLowerCase()) ? rawVendor : "Unidentified vendor";
+      const displayName = resolveDeviceName(device);
+
+      const item = document.createElement("div");
+      item.className = "security-new-item";
+
+      const meta = document.createElement("div");
+      meta.className = "security-new-meta";
+      const title = document.createElement("strong");
+      title.textContent = `${displayName} · ${ip}`;
+      const sub = document.createElement("span");
+      sub.textContent = `${mac} · ${vendor}`;
+      meta.append(title, sub);
+
+      const actions = document.createElement("div");
+      actions.className = "security-new-actions";
+
+      const nameWrap = document.createElement("label");
+      nameWrap.className = "search-field";
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.maxLength = 64;
+      nameInput.placeholder = "Assign name…";
+      nameInput.value = String(device.nickname || "");
+      nameInput.setAttribute("aria-label", `Name device ${ip}`);
+      nameWrap.append(nameInput);
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "button button-secondary";
+      saveBtn.textContent = "Name";
+      saveBtn.addEventListener("click", async () => {
+        const rawMac = String(device.mac_address || "").trim();
+        if (!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(rawMac)) {
+          openAlertDialog({
+            title: "Cannot rename device",
+            message: "This device has no valid MAC address recorded yet.",
+            tone: "warn",
+            confirmLabel: "OK",
+          });
+          return;
+        }
+        const nextName = nameInput.value.trim();
+        saveBtn.disabled = true;
+        try {
+          const result = await getBridge().rename_device(rawMac, nextName);
+          if (!result || result.status !== "saved") throw new Error(result && result.message || "Could not save nickname.");
+          nicknames = result.nicknames || nicknames;
+          device.nickname = typeof result.nickname === "string" ? result.nickname : nextName;
+          device.display_name = resolveDeviceName(device);
+          trustedDevices.add(key);
+          renderDevices();
+          populateDeviceSelect("live-watch-target", "Select a scanned device", true);
+          populateDeviceSelect("security-device", "Choose a device");
+          renderSecurity();
+          renderReports();
+          showHudToast(device.nickname ? `Named "${device.nickname}"` : "Device name cleared");
+        } catch (err) {
+          showHudToast(err.message || "Could not save name", true);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      const trustBtn = document.createElement("button");
+      trustBtn.type = "button";
+      trustBtn.className = "button button-secondary";
+      trustBtn.setAttribute("aria-pressed", String(isTrusted));
+      trustBtn.textContent = isTrusted ? "Trusted ✓" : "Trust";
+      trustBtn.addEventListener("click", () => {
+        if (trustedDevices.has(key)) trustedDevices.delete(key);
+        else trustedDevices.add(key);
+        renderSecurityNewDevices();
+        showHudToast(trustedDevices.has(key) ? `${displayName} marked trusted` : `${displayName} unmarked`);
+      });
+
+      actions.append(nameWrap, saveBtn, trustBtn);
+      item.append(meta, actions);
+      list.append(item);
+    });
+  }
+
+  function renderSecuritySummaryStrip(activeFindings) {
+    const highCount = activeFindings.filter((f) => f.severity === "High").length;
+    const medCount = activeFindings.filter((f) => f.severity === "Medium").length;
+    const infoCount = activeFindings.filter((f) => f.severity === "Info").length;
+    setText("security-all-count", String(activeFindings.length));
+    setText("high-risk-count", String(highCount));
+    setText("medium-risk-count", String(medCount));
+    setText("info-risk-count", String(infoCount));
+    setText("security-devices-checked", `${devices.length} ${pluralize(devices.length, "device")} checked`);
+    if (pendingPortScan) {
+      setText("security-state", `Checking ${pendingPortScan}…`);
+    } else if (highCount || medCount) {
+      setText("security-state", "Review findings");
+    } else {
+      setText("security-state", "All clear");
+    }
+    document.querySelectorAll("[data-security-filter]").forEach((btn) => {
+      const active = (btn.dataset.securityFilter || "all") === securitySeverityFilter;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function renderSecurityFindingGroup(groupKey, label, items, dotClass) {
+    const box = document.createElement("section");
+    box.className = "severity-group";
+    const isCollapsed = Boolean(securityGroupCollapsed[groupKey]);
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "severity-group-toggle";
+    toggle.setAttribute("aria-expanded", String(!isCollapsed));
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "severity-group-title";
+    const chev = document.createElement("span");
+    chev.className = "sev-chevron";
+    chev.setAttribute("aria-hidden", "true");
+    chev.innerHTML = icon("chevron-right");
+    const dot = document.createElement("span");
+    dot.className = `sev-dot ${dotClass}`;
+    dot.setAttribute("aria-hidden", "true");
+    const lbl = document.createElement("span");
+    lbl.textContent = label;
+    titleWrap.append(chev, dot, lbl);
+    const count = document.createElement("span");
+    count.className = "card-count";
+    count.textContent = String(items.length);
+    toggle.append(titleWrap, count);
+
+    const list = document.createElement("div");
+    list.className = "severity-finding-list";
+    list.hidden = isCollapsed;
+
+    toggle.addEventListener("click", () => {
+      const nextCollapsed = !Boolean(securityGroupCollapsed[groupKey]);
+      securityGroupCollapsed[groupKey] = nextCollapsed;
+      toggle.setAttribute("aria-expanded", String(!nextCollapsed));
+      list.hidden = nextCollapsed;
+    });
+
+    items.forEach((finding) => {
+      const sevMeta = securitySeverityMeta(finding.severity);
+      const row = document.createElement("button");
+      row.type = "button";
+      row.dataset.findingKey = finding.key;
+      row.className = `severity-finding-row${selectedSecurityFindingKey === finding.key ? " is-selected" : ""}${finding.expected ? " is-expected" : ""}`;
+
+      const problem = document.createElement("div");
+      problem.className = "severity-finding-problem";
+      const title = document.createElement("strong");
+      title.textContent = finding.problem;
+      const ctx = document.createElement("span");
+      ctx.textContent = finding.expected ? `${finding.context} · Marked expected` : finding.context;
+      problem.append(title, ctx);
+
+      const indicator = document.createElement("span");
+      indicator.className = "sev-indicator";
+      const rowDot = document.createElement("span");
+      rowDot.className = `sev-dot ${sevMeta.dotClass}`;
+      rowDot.setAttribute("aria-hidden", "true");
+      indicator.append(rowDot, document.createTextNode(sevMeta.label));
+
+      row.append(problem, indicator);
+      row.addEventListener("click", () => {
+        selectedSecurityFindingKey = finding.key;
+        renderSecurity();
+      });
       list.append(row);
     });
+
+    box.append(toggle, list);
+    return box;
+  }
+
+  function renderSecurityDetailPanel(allFindings) {
+    const emptyBox = document.getElementById("security-detail-empty");
+    const contentBox = document.getElementById("security-detail-content");
+    if (!emptyBox || !contentBox) return;
+
+    const finding = allFindings.find((item) => item.key === selectedSecurityFindingKey) || null;
+    if (!finding) {
+      selectedSecurityFindingKey = "";
+      emptyBox.hidden = false;
+      contentBox.hidden = true;
+      return;
+    }
+
+    emptyBox.hidden = true;
+    contentBox.hidden = false;
+
+    const sevMeta = securitySeverityMeta(finding.severity);
+    const sevBadge = document.getElementById("security-detail-severity");
+    if (sevBadge) {
+      sevBadge.replaceChildren();
+      const dot = document.createElement("span");
+      dot.className = `sev-dot ${sevMeta.dotClass}`;
+      dot.setAttribute("aria-hidden", "true");
+      sevBadge.append(dot, document.createTextNode(`${sevMeta.label}${finding.expected ? " · Expected" : ""}`));
+    }
+    setText("security-detail-title", finding.problem);
+    setText("security-detail-meta", finding.port ? `${finding.context} · Port ${finding.port}` : finding.context);
+    setText("security-detail-meaning", finding.meaning);
+
+    const stepsList = document.getElementById("security-detail-steps");
+    if (stepsList) {
+      stepsList.replaceChildren();
+      finding.steps.forEach((step) => {
+        const li = document.createElement("li");
+        li.textContent = step;
+        stepsList.append(li);
+      });
+    }
+
+    const expectedBtn = document.getElementById("security-detail-expected-btn");
+    if (expectedBtn) {
+      expectedBtn.textContent = finding.expected ? "Unmark expected" : "Mark as expected";
+      expectedBtn.disabled = false;
+    }
+    const recheckBtn = document.getElementById("security-detail-recheck-btn");
+    if (recheckBtn) {
+      recheckBtn.hidden = finding.kind !== "port";
+      recheckBtn.disabled = false;
+      recheckBtn.textContent = "Re-check port";
+    }
+    const feedback = document.getElementById("security-detail-feedback");
+    if (feedback) {
+      feedback.hidden = true;
+      feedback.textContent = "";
+    }
+  }
+
+  function renderSecurity() {
+    const emptyState = document.getElementById("security-empty-state");
+    const workspace = document.getElementById("security-workspace");
+    const groupsContainer = document.getElementById("security-severity-groups");
+    updateToolbarAvailability();
+
+    if (!latestScan) {
+      if (emptyState) emptyState.hidden = false;
+      if (workspace) workspace.hidden = true;
+      return;
+    }
+    if (emptyState) emptyState.hidden = true;
+    if (workspace) workspace.hidden = false;
+    if (!groupsContainer) return;
+
+    const allFindings = buildSecurityFindings();
+    const activeFindings = allFindings.filter((item) => !item.expected);
+    const expectedList = allFindings.filter((item) => item.expected);
+
+    renderSecuritySummaryStrip(activeFindings);
+    renderSecurityPriorityCards(activeFindings);
+    renderSecurityNewDevices();
+
+    if (selectedSecurityFindingKey && !allFindings.some((item) => item.key === selectedSecurityFindingKey)) {
+      selectedSecurityFindingKey = "";
+    }
+    if (!selectedSecurityFindingKey && activeFindings.length) {
+      selectedSecurityFindingKey = activeFindings[0].key;
+    }
+
+    groupsContainer.replaceChildren();
+    const highItems = activeFindings.filter((f) => f.severity === "High");
+    const mediumItems = activeFindings.filter((f) => f.severity === "Medium");
+    const infoItems = activeFindings.filter((f) => f.severity === "Info");
+
+    const groups = [
+      { key: "high", label: "High", dotClass: "sev-dot-high", items: highItems },
+      { key: "medium", label: "Medium", dotClass: "sev-dot-medium", items: mediumItems },
+      { key: "info", label: "Info", dotClass: "sev-dot-info", items: infoItems },
+    ].filter((group) => (
+      group.items.length > 0
+      && (securitySeverityFilter === "all" || securitySeverityFilter === group.key)
+    ));
+
+    if (!groups.length && !expectedList.length) {
+      const clearBox = document.createElement("div");
+      clearBox.className = "insight-row insight-ok";
+      clearBox.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No matching findings. Choose a device in the top toolbar and click Check security to probe open ports.</span>`;
+      groupsContainer.append(clearBox);
+    } else {
+      groups.forEach((group) => {
+        groupsContainer.append(
+          renderSecurityFindingGroup(group.key, group.label, group.items, group.dotClass),
+        );
+      });
+      if (expectedList.length && securitySeverityFilter === "all") {
+        groupsContainer.append(
+          renderSecurityFindingGroup("expected", "Expected", expectedList, "sev-dot-neutral"),
+        );
+      }
+    }
+
+    renderSecurityDetailPanel(allFindings);
+  }
+
+  async function toggleSelectedFindingExpected() {
+    const allFindings = buildSecurityFindings();
+    const finding = allFindings.find((item) => item.key === selectedSecurityFindingKey);
+    if (!finding) return;
+    const btn = document.getElementById("security-detail-expected-btn");
+    const nextExpected = !finding.expected;
+    if (btn) btn.disabled = true;
+    try {
+      const result = await getBridge().mark_finding_expected(finding.key, nextExpected);
+      if (!result || result.status !== "ok") {
+        throw new Error(result && result.message || "Could not update finding status.");
+      }
+      expectedFindings.clear();
+      if (Array.isArray(result.expected_findings)) {
+        result.expected_findings.forEach((key) => expectedFindings.add(String(key)));
+      } else if (nextExpected) {
+        expectedFindings.add(finding.key);
+      }
+      renderSecurity();
+      showHudToast(nextExpected ? "Marked finding as expected" : "Restored finding to active list");
+    } catch (error) {
+      if (btn) btn.disabled = false;
+      showHudToast(error.message || "Could not save status", true);
+    }
+  }
+
+  async function recheckSelectedFindingPort() {
+    const allFindings = buildSecurityFindings();
+    const finding = allFindings.find((item) => item.key === selectedSecurityFindingKey);
+    if (!finding || finding.kind !== "port" || !finding.ip || !finding.port) return;
+    const btn = document.getElementById("security-detail-recheck-btn");
+    const feedback = document.getElementById("security-detail-feedback");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+    }
+    try {
+      const result = await getBridge().recheck_device_port(finding.ip, finding.port);
+      if (!result || result.status !== "ok") {
+        throw new Error(result && result.message || "Port re-check failed.");
+      }
+      if (!result.is_open) {
+        devices.forEach((dev) => {
+          if (dev.ip_address === finding.ip) {
+            dev.open_ports = normalizePorts(dev.open_ports).filter((p) => p !== finding.port);
+          }
+        });
+        if (securityResults.has(finding.ip)) {
+          securityResults.set(
+            finding.ip,
+            normalizePorts(securityResults.get(finding.ip)).filter((p) => p !== finding.port),
+          );
+        }
+        renderSecurity();
+        const activeInspected = inspectedDevice();
+        if (activeInspected) renderDeviceInspector(activeInspected);
+        showHudToast(`Port ${finding.port} on ${finding.ip} is now closed`);
+      } else {
+        if (feedback) {
+          feedback.textContent = `Port ${finding.port} is still responding on ${finding.ip}.`;
+          feedback.hidden = false;
+        }
+        showHudToast(`Port ${finding.port} is still open`);
+      }
+    } catch (error) {
+      showHudToast(error.message || "Port re-check failed", true);
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = "Re-check port";
+      }
+    }
   }
 
   function normalizePorts(ports) {
@@ -1857,7 +2975,7 @@
 
   function deviceName(ip) {
     const device = devices.find((item) => item.ip_address === ip);
-    return device && (device.nickname || device.hostname) || ip;
+    return device ? resolveDeviceName(device) : ip;
   }
 
   async function startPortScan(ip) {
@@ -1973,6 +3091,18 @@
       if (payload.network_info && typeof payload.network_info === "object") {
         networkInfo = payload.network_info;
       }
+      if (Array.isArray(payload.expected_findings)) {
+        expectedFindings.clear();
+        payload.expected_findings.forEach((key) => {
+          const cleaned = String(key || "").trim();
+          if (cleaned) expectedFindings.add(cleaned);
+        });
+      }
+      latestScanComparison = payload.scan_comparison && typeof payload.scan_comparison === "object"
+        ? payload.scan_comparison
+        : null;
+      selectedReportScanId = scanKeyOf(latestScan) || null;
+      selectedReportData = null;
       const score = actionPlan.health && actionPlan.health.score || latestScan.health_score;
       const id = payload.scan_id || latestScan.scan_id;
       if (score !== undefined && !trendPoints.some((item) => item.scan_id === id)) {
@@ -1981,31 +3111,37 @@
       renderAll(payload.radar_axes || {});
     }
     const cancelled = Boolean(payload.cancelled);
-    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
+    setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "neutral");
     const foundCount = `${devices.length} ${pluralize(devices.length, "device")} found`;
     setText("scan-progress-label", cancelled ? `Scan stopped · ${foundCount}` : foundCount);
   }
 
-  async function runTroubleshoot() {
-    const button = document.getElementById("troubleshoot-button");
-    const card = document.getElementById("troubleshoot-card");
-    if (card && typeof card.scrollIntoView === "function") {
-      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  async function runTroubleshoot(scrollToCheckCard = false) {
+    const scoreBtn = document.getElementById("score-troubleshoot-button");
+    const dashBtn = document.getElementById("dashboard-check-button");
+    if (scrollToCheckCard) {
+      const card = document.querySelector(".dashboard-check-card");
+      if (card && typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     }
-    button.disabled = true;
-    setResultPanel("Checking your adapter, router, and internet connection…", []);
+    if (scoreBtn) scoreBtn.disabled = true;
+    if (dashBtn) dashBtn.disabled = true;
+    setResultPanel("Checking your PC adapter, router, and internet connection…", []);
     try {
       document.querySelectorAll(".troubleshoot-step").forEach((step) => {
         step.classList.remove("is-complete", "is-failed", "is-limited");
         setPill(step.querySelector(".status-pill"), "Checking", "info");
-        setText(`troubleshoot-latency-${step.dataset.hop}`, "— ms");
+        const latNode = step.querySelector("[data-hop-latency]");
+        if (latNode) latNode.textContent = "— ms";
       });
       const result = await getBridge().run_troubleshoot();
       if (!result || !["started", "already_running"].includes(result.status)) {
         throw new Error(result && result.message || "The connection check could not start.");
       }
     } catch (error) {
-      button.disabled = false;
+      if (scoreBtn) scoreBtn.disabled = false;
+      if (dashBtn) dashBtn.disabled = false;
       setResultPanel(error.message, []);
     }
   }
@@ -2029,23 +3165,29 @@
       },
     };
     Object.keys(states).forEach((name) => {
-      const step = document.querySelector(`.troubleshoot-step[data-hop="${name}"]`);
       const state = states[name];
       const style = statusStyle(state.label);
-      setPill(step && step.querySelector(".status-pill"), state.label, style.tone);
-      setText(`troubleshoot-latency-${name}`, state.latency === null ? "— ms" : `${formatNumber(state.latency)} ms`);
-      if (step) {
+      document.querySelectorAll(`.troubleshoot-step[data-hop="${name}"]`).forEach((step) => {
+        setPill(step.querySelector(".status-pill"), state.label, style.tone);
+        const latNode = step.querySelector("[data-hop-latency]");
+        if (latNode) {
+          latNode.textContent = state.latency === null ? "— ms" : `${formatNumber(state.latency)} ms`;
+        }
         step.classList.toggle("is-complete", state.label === "Ready");
         step.classList.toggle("is-failed", state.label === "Not ready");
         step.classList.toggle("is-limited", state.label === "Limited");
-      }
+      });
     });
     setResultPanel(result.explanation || "Connection check complete.", result.recommended_actions || [], result.verdict_title);
-    document.getElementById("troubleshoot-button").disabled = false;
+    const scoreBtn = document.getElementById("score-troubleshoot-button");
+    const dashBtn = document.getElementById("dashboard-check-button");
+    if (scoreBtn) scoreBtn.disabled = false;
+    if (dashBtn) dashBtn.disabled = false;
   }
 
   function setResultPanel(message, actions, title) {
-    const panel = document.getElementById("troubleshoot-result");
+    const panel = document.getElementById("dashboard-troubleshoot-result");
+    if (!panel) return;
     panel.replaceChildren();
     if (title) {
       const heading = document.createElement("strong");
@@ -2253,7 +3395,7 @@
     setPill(
       document.getElementById("live-watch-state"),
       running ? `Watching ${target} (${liveWatchInterval}s)` : "Not running",
-      running ? "ok" : "neutral",
+      running ? "info" : "neutral",
     );
   }
 
@@ -2280,7 +3422,7 @@
 
     if (liveWatchRunning) {
       const intervalLabel = tick.interval_sec ? `${Math.round(Number(tick.interval_sec))}s` : `${liveWatchInterval}s`;
-      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"} (${intervalLabel})`, "ok");
+      setPill(document.getElementById("live-watch-state"), `Watching ${tick.target || "local device"} (${intervalLabel})`, "info");
     }
     updateLiveWatchAlert(tick);
     renderLiveChart();
@@ -2427,48 +3569,67 @@
     }
   }
 
-  async function exportReport(format) {
+  function showHudToast(message, isError = false) {
+    const toast = document.getElementById("hud-toast");
+    const msgNode = document.getElementById("hud-toast-message");
+    if (!toast || !msgNode) return;
+    if (hudToastTimer) clearTimeout(hudToastTimer);
+    msgNode.textContent = String(message || "");
+    toast.classList.toggle("is-error", Boolean(isError));
+    const iconBox = toast.querySelector(".hud-toast-icon");
+    if (iconBox) iconBox.innerHTML = icon(isError ? "x-circle" : "check-circle");
+    toast.hidden = false;
+    hudToastTimer = setTimeout(() => {
+      toast.hidden = true;
+      hudToastTimer = null;
+    }, 2400);
+  }
+
+  async function exportReport(format, useSelectedReport = false) {
     const status = document.getElementById("export-status");
-    status.textContent = `Preparing ${format.toUpperCase()} report…`;
+    const targetScanId = useSelectedReport && selectedReportScanId ? String(selectedReportScanId) : undefined;
+    if (status) status.textContent = `Preparing ${format.toUpperCase()} report…`;
     try {
-      const result = await getBridge()[format === "pdf" ? "export_pdf" : "export_html"]();
+      const method = format === "pdf" ? "export_pdf" : "export_html";
+      const result = targetScanId !== undefined
+        ? await getBridge()[method](targetScanId)
+        : await getBridge()[method]();
       if (result.status === "saved") {
-        status.textContent = `${format.toUpperCase()} report saved to ${result.path}`;
-        setPill(document.getElementById("report-state"), "Report saved", "ok");
+        if (status) status.textContent = `${format.toUpperCase()} report saved to ${result.path}`;
+        showHudToast(`${format.toUpperCase()} report saved`);
       } else if (result.status === "cancelled") {
-        status.textContent = "Report export cancelled.";
-        setPill(document.getElementById("report-state"), "Export cancelled", "neutral");
+        if (status) status.textContent = "Report export cancelled.";
+        showHudToast("Export cancelled");
       } else {
         throw new Error(result.message || "The report could not be saved.");
       }
     } catch (error) {
-      status.textContent = error.message || "The report could not be saved.";
-      setPill(document.getElementById("report-state"), "Export failed", "bad");
+      if (status) status.textContent = error.message || "The report could not be saved.";
+      showHudToast(error.message || "Report export failed", true);
     }
   }
 
-  async function copySupportSummary() {
+  async function copySupportSummary(useSelectedReport = true) {
     const status = document.getElementById("export-status");
     const feedback = document.getElementById("copy-summary-feedback");
-    const reportState = document.getElementById("report-state");
-    status.textContent = "Preparing support summary…";
+    const targetScanId = useSelectedReport && selectedReportScanId ? String(selectedReportScanId) : undefined;
+    if (status) status.textContent = "Preparing support summary…";
     try {
-      const result = await getBridge().copy_support_summary();
+      const result = targetScanId !== undefined
+        ? await getBridge().copy_support_summary(targetScanId)
+        : await getBridge().copy_support_summary();
       if (!result || result.status !== "copied") throw new Error(result && result.message || "The summary could not be copied.");
-      status.textContent = "✓ Copied support summary to the clipboard.";
-      setPill(reportState, "✓ Copied", "ok");
-      if (feedback) {
-        feedback.hidden = false;
-        if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
-        copyFeedbackTimer = setTimeout(() => {
-          feedback.hidden = true;
-          setPill(reportState, latestScan ? "Ready to export" : "No report yet", latestScan ? "ok" : "neutral");
-        }, 2000);
-      }
+      if (status) status.textContent = "Copied support summary to the clipboard.";
+      showHudToast("Support summary copied to clipboard");
+      if (feedback) feedback.hidden = false;
+      if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+      copyFeedbackTimer = setTimeout(() => {
+        if (feedback) feedback.hidden = true;
+      }, 2000);
     } catch (error) {
       if (feedback) feedback.hidden = true;
-      status.textContent = error.message || "The summary could not be copied.";
-      setPill(reportState, "Copy failed", "bad");
+      if (status) status.textContent = error.message || "The summary could not be copied.";
+      showHudToast(error.message || "Copy failed", true);
     }
   }
 
@@ -2552,10 +3713,10 @@
       }
     });
     document.getElementById("cancel-scan-button").addEventListener("click", cancelScan);
-    document.getElementById("download-report-button").addEventListener("click", () => exportReport("pdf"));
-    document.getElementById("export-pdf-button").addEventListener("click", () => exportReport("pdf"));
-    document.getElementById("export-html-button").addEventListener("click", () => exportReport("html"));
-    document.getElementById("copy-summary-button").addEventListener("click", copySupportSummary);
+    document.getElementById("download-report-button").addEventListener("click", () => exportReport("pdf", false));
+    document.getElementById("export-pdf-button").addEventListener("click", () => exportReport("pdf", true));
+    document.getElementById("export-html-button").addEventListener("click", () => exportReport("html", true));
+    document.getElementById("copy-summary-button").addEventListener("click", () => copySupportSummary(true));
     document.getElementById("device-search")?.addEventListener("input", renderDevices);
     document.getElementById("device-sort")?.addEventListener("change", (event) => {
       sortKey = event.target.value || "ip_address";
@@ -2680,9 +3841,36 @@
       });
       liveChartObserver.observe(liveChartEl);
     }
-    document.getElementById("troubleshoot-button").addEventListener("click", runTroubleshoot);
+    const trendChartEl = document.getElementById("trend-chart");
+    if (trendChartEl && typeof ResizeObserver === "function") {
+      trendChartObserver = new ResizeObserver(() => {
+        const w = trendChartEl.clientWidth;
+        const h = trendChartEl.clientHeight;
+        if (w > 0 && h > 0 && (w !== lastTrendWidth || h !== lastTrendHeight)) {
+          renderTrend();
+        }
+      });
+      trendChartObserver.observe(trendChartEl);
+    }
+    document.getElementById("dashboard-check-button")?.addEventListener("click", () => runTroubleshoot(false));
     document.getElementById("security-check-button").addEventListener("click", () => startPortScan(document.getElementById("security-device").value));
     document.getElementById("security-device").addEventListener("change", renderSecurity);
+    document.querySelectorAll("[data-security-filter]").forEach((button) => {
+      button.addEventListener("click", () => {
+        securitySeverityFilter = button.dataset.securityFilter || "all";
+        renderSecurity();
+      });
+    });
+    document.getElementById("security-recommendations-toggle")?.addEventListener("click", () => {
+      const nextCollapsed = !Boolean(securityGroupCollapsed.recommendations);
+      securityGroupCollapsed.recommendations = nextCollapsed;
+      const toggle = document.getElementById("security-recommendations-toggle");
+      const body = document.getElementById("security-recommendations-body");
+      if (toggle) toggle.setAttribute("aria-expanded", String(!nextCollapsed));
+      if (body) body.hidden = nextCollapsed;
+    });
+    document.getElementById("security-detail-expected-btn")?.addEventListener("click", toggleSelectedFindingExpected);
+    document.getElementById("security-detail-recheck-btn")?.addEventListener("click", recheckSelectedFindingPort);
     const nicknameModal = document.getElementById("nickname-modal");
     document.getElementById("nickname-form").addEventListener("submit", saveNickname);
     document.querySelectorAll("[data-nickname-cancel]").forEach((button) => {
@@ -2785,7 +3973,10 @@
     });
     window.addEventListener("blip:troubleshoot-complete", (event) => handleTroubleshoot(event.detail || {}));
     window.addEventListener("blip:troubleshoot-error", (event) => {
-      document.getElementById("troubleshoot-button").disabled = false;
+      const scoreBtn = document.getElementById("score-troubleshoot-button");
+      const dashBtn = document.getElementById("dashboard-check-button");
+      if (scoreBtn) scoreBtn.disabled = false;
+      if (dashBtn) dashBtn.disabled = false;
       setResultPanel(event.detail && event.detail.message || "The connection check failed.", []);
     });
     window.addEventListener("blip:live-watch-tick", (event) => renderLiveTick(event.detail || {}));

@@ -13,7 +13,7 @@ from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from ..core.analyzer import analyze_open_ports, generate_action_plan
+from ..core.analyzer import analyze_open_ports, generate_action_plan, resolve_device_name
 from ..core.troubleshooter import run_quick_troubleshoot
 from ..gui.copy import EMPTY_STATES, TROUBLESHOOTER_STEPPER_LABELS
 from ..gui.theme import RGB
@@ -108,7 +108,7 @@ def _tone_for_status(status: str) -> str:
         return "ok"
     if lowered in {"slow", "limited", "medium", "good", "fair"}:
         return "warn"
-    if lowered in {"unreachable", "not ready", "high", "needs attention"}:
+    if lowered in {"unreachable", "not ready", "high", "needs attention", "poor"}:
         return "bad"
     if lowered == "info":
         return "info"
@@ -118,9 +118,9 @@ def _tone_for_status(status: str) -> str:
 def _tone_for_score(score: float | None) -> str:
     if score is None:
         return "neutral"
-    if score >= 85:
+    if score >= 75:
         return "ok"
-    if score >= 70:
+    if score >= 50:
         return "warn"
     return "bad"
 
@@ -292,12 +292,7 @@ def _format_devices(
     loss_values: list[float] = []
 
     for device in device_rows:
-        name = str(
-            device.get("nickname")
-            or device.get("device_name")
-            or device.get("hostname")
-            or "Unknown"
-        )
+        name = resolve_device_name(device)
         vendor = str(device.get("vendor") or "").strip()
         role = str(device.get("device_role") or device.get("role") or "").strip()
         vendor_role = " · ".join(
@@ -540,10 +535,12 @@ def _report_context(
     health_label = str(health.get("label") or "Not available")
     if not device_rows:
         health_verdict = EMPTY_STATES["devices"]["message"]
-    elif score_val is not None and score_val >= 85:
+    elif score_val is not None and score_val >= 90:
         health_verdict = "Your local network is fast and responsive with no major bottlenecks."
-    elif score_val is not None and score_val >= 70:
-        health_verdict = "Your network is mostly steady, with a few minor items to review."
+    elif score_val is not None and score_val >= 75:
+        health_verdict = "Your local network is steady and performing well."
+    elif score_val is not None and score_val >= 50:
+        health_verdict = "Your network has some slow responses or issues worth checking."
     else:
         health_verdict = "Your network shows noticeable latency, packet loss, or device issues."
 

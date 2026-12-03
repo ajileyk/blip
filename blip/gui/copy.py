@@ -44,7 +44,7 @@ TECHNICAL_HELP = {
     "network_health_score": {
         "label": "Network Health Score",
         "tooltip": "One number (0–100) that sums up how your network is doing.",
-        "good": "Good: 85–100",
+        "good": "Good: 75–100",
     },
     "open_port": {
         "label": "Open port",

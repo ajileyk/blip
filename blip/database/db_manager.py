@@ -75,6 +75,10 @@ class DatabaseManager:
                     first_seen TEXT,
                     last_seen TEXT
                 );
+                CREATE TABLE IF NOT EXISTS expected_findings (
+                    finding_key TEXT PRIMARY KEY,
+                    created_at TEXT
+                );
                 """
             )
             self._add_missing_columns(connection)
@@ -213,45 +217,75 @@ class DatabaseManager:
         history = self.scan_history(limit=1)
         return history[0] if history else None
 
+    def _hydrate_scan_rows(
+        self,
+        connection: sqlite3.Connection,
+        scans: list[sqlite3.Row],
+    ) -> list[dict[str, object]]:
+        if not scans:
+            return []
+        nickname_rows = connection.execute(
+            "SELECT mac_address, nickname FROM device_profiles "
+            "WHERE nickname IS NOT NULL AND nickname != ''"
+        ).fetchall()
+        nicknames = {
+            norm: str(row["nickname"])
+            for row in nickname_rows
+            if (norm := self.normalize_mac(row["mac_address"]))
+        }
+        result = []
+        for scan in scans:
+            devices = connection.execute(
+                "SELECT * FROM devices WHERE scan_id = ? ORDER BY ip_address",
+                (scan["id"],),
+            ).fetchall()
+            rows = [dict(device) for device in devices]
+            for row in rows:
+                try:
+                    row["open_ports"] = json.loads(row.get("open_ports") or "[]")
+                except json.JSONDecodeError:
+                    row["open_ports"] = []
+                norm_mac = self.normalize_mac(row.get("mac_address"))
+                if norm_mac:
+                    row["mac_address"] = norm_mac
+                    row["nickname"] = nicknames.get(norm_mac, "")
+                else:
+                    row["nickname"] = ""
+            item = dict(scan)
+            item["devices"] = rows
+            result.append(item)
+        return result
+
     def scan_history(self, limit: int = 20) -> list[dict[str, object]]:
         """Return recent sessions and their devices for the GUI and reports."""
         self.initialize()
         with self._session() as connection:
-            nickname_rows = connection.execute(
-                "SELECT mac_address, nickname FROM device_profiles "
-                "WHERE nickname IS NOT NULL AND nickname != ''"
-            ).fetchall()
-            nicknames = {
-                norm: str(row["nickname"])
-                for row in nickname_rows
-                if (norm := self.normalize_mac(row["mac_address"]))
-            }
             scans = connection.execute(
-                "SELECT * FROM scans ORDER BY COALESCE(timestamp, started_at) DESC LIMIT ?",
+                "SELECT * FROM scans ORDER BY COALESCE(timestamp, started_at) DESC, id DESC LIMIT ?",
                 (max(1, limit),),
             ).fetchall()
-            result = []
-            for scan in scans:
-                devices = connection.execute(
-                    "SELECT * FROM devices WHERE scan_id = ? ORDER BY ip_address",
-                    (scan["id"],),
-                ).fetchall()
-                rows = [dict(device) for device in devices]
-                for row in rows:
-                    try:
-                        row["open_ports"] = json.loads(row.get("open_ports") or "[]")
-                    except json.JSONDecodeError:
-                        row["open_ports"] = []
-                    norm_mac = self.normalize_mac(row.get("mac_address"))
-                    if norm_mac:
-                        row["mac_address"] = norm_mac
-                        row["nickname"] = nicknames.get(norm_mac, "")
-                    else:
-                        row["nickname"] = ""
-                item = dict(scan)
-                item["devices"] = rows
-                result.append(item)
-            return result
+            return self._hydrate_scan_rows(connection, scans)
+
+    def get_scan_by_id(self, scan_id: str | int) -> dict[str, object] | None:
+        """Return a specific scan session and its hydrated devices by scan_id or row id."""
+        self.initialize()
+        identifier = str(scan_id or "").strip()
+        if not identifier:
+            return None
+        with self._session() as connection:
+            row = connection.execute(
+                "SELECT * FROM scans WHERE scan_id = ? ORDER BY id DESC LIMIT 1",
+                (identifier,),
+            ).fetchone()
+            if row is None and identifier.isdigit():
+                row = connection.execute(
+                    "SELECT * FROM scans WHERE id = ? LIMIT 1",
+                    (int(identifier),),
+                ).fetchone()
+            if row is None:
+                return None
+            hydrated = self._hydrate_scan_rows(connection, [row])
+            return hydrated[0] if hydrated else None
 
     def get_known_macs(self) -> set[str]:
         """Return MAC addresses with a persisted device profile."""
@@ -336,6 +370,7 @@ class DatabaseManager:
         query = """
             SELECT s.scan_id, s.timestamp, s.subnet, s.health_score,
                    COALESCE(s.avg_latency, AVG(d.avg_latency)) AS avg_latency,
+                   MAX(COALESCE(d.max_latency, d.avg_latency)) AS max_latency,
                    COALESCE(s.packet_loss, AVG(d.packet_loss)) AS packet_loss,
                    COUNT(d.id) AS device_count
             FROM scans AS s
@@ -353,6 +388,72 @@ class DatabaseManager:
         with self._session() as connection:
             row = connection.execute(query, parameters).fetchone()
             return dict(row) if row is not None else None
+
+    def get_previous_scan_for(
+        self, scan: dict[str, object]
+    ) -> dict[str, object] | None:
+        """Return aggregate metrics for the scan chronologically prior to *scan*."""
+        self.initialize()
+        stamp = str(scan.get("timestamp") or scan.get("started_at") or "")
+        row_id = int(scan.get("id") or 0)
+        if not stamp and row_id <= 0:
+            exclude_id = (
+                str(scan["scan_id"]) if scan.get("scan_id") is not None else None
+            )
+            return self.get_previous_scan_summary(exclude_scan_id=exclude_id)
+        query = """
+            SELECT s.scan_id, s.timestamp, s.subnet, s.health_score,
+                   COALESCE(s.avg_latency, AVG(d.avg_latency)) AS avg_latency,
+                   MAX(COALESCE(d.max_latency, d.avg_latency)) AS max_latency,
+                   COALESCE(s.packet_loss, AVG(d.packet_loss)) AS packet_loss,
+                   COUNT(d.id) AS device_count
+            FROM scans AS s
+            LEFT JOIN devices AS d ON d.scan_id = s.id
+            WHERE (
+                COALESCE(s.timestamp, s.started_at, '') < ?
+                OR (COALESCE(s.timestamp, s.started_at, '') = ? AND s.id < ?)
+            )
+            GROUP BY s.id
+            ORDER BY COALESCE(s.timestamp, s.started_at, '') DESC, s.id DESC
+            LIMIT 1
+        """
+        with self._session() as connection:
+            row = connection.execute(query, (stamp, stamp, row_id)).fetchone()
+            return dict(row) if row is not None else None
+
+    def get_expected_findings(self) -> list[str]:
+        """Return finding keys explicitly marked as expected by the user."""
+        self.initialize()
+        with self._session() as connection:
+            rows = connection.execute(
+                "SELECT finding_key FROM expected_findings ORDER BY finding_key"
+            ).fetchall()
+            return [str(row["finding_key"]) for row in rows if row["finding_key"]]
+
+    def set_finding_expected(self, finding_key: str, expected: bool = True) -> list[str]:
+        """Mark or unmark a security finding key as expected in SQLite."""
+        cleaned = str(finding_key or "").strip()
+        if not cleaned:
+            raise ValueError("Finding key must not be empty.")
+        self.initialize()
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with self._session() as connection:
+            if expected:
+                connection.execute(
+                    """
+                    INSERT INTO expected_findings (finding_key, created_at)
+                    VALUES (?, ?)
+                    ON CONFLICT(finding_key) DO UPDATE SET
+                    created_at = excluded.created_at
+                    """,
+                    (cleaned, timestamp),
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM expected_findings WHERE finding_key = ?",
+                    (cleaned,),
+                )
+        return self.get_expected_findings()
 
     @staticmethod
     def normalize_mac(mac_address: object) -> str:

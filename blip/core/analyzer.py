@@ -231,30 +231,158 @@ def _readiness(
             or average_loss is None
         ):
             status = "Not ready"
-            reason = f"No reachable device measurements are available for {title.lower()}."
+            cause = "offline"
+            reason = f"No reachable replies yet (needs under {latency_limit:.0f} ms)."
         elif average_latency <= latency_limit and average_loss <= loss_limit:
             status = "Ready"
-            reason = (
-                f"{title} should work smoothly at {average_latency:.0f} ms average latency "
-                f"and {average_loss:.1f}% packet loss."
-            )
+            cause = "ok"
+            reason = f"Needs under {latency_limit:.0f} ms, you have {round(average_latency)} ms."
         elif average_latency <= latency_limit * 2 and average_loss <= loss_limit * 2:
             status = "Limited"
-            reason = (
-                f"{title} may have occasional interruptions at {average_latency:.0f} ms "
-                f"average latency and {average_loss:.1f}% packet loss."
-            )
+            if average_loss > loss_limit and average_latency <= latency_limit:
+                cause = "loss"
+                reason = f"Needs ≤{loss_limit:g}% loss, you have {average_loss:.1f}%."
+            elif average_latency > latency_limit and average_loss <= loss_limit:
+                cause = "latency"
+                reason = f"Needs under {latency_limit:.0f} ms, you have {round(average_latency)} ms."
+            else:
+                cause = "latency"
+                reason = (
+                    f"Needs under {latency_limit:.0f} ms & ≤{loss_limit:g}% loss "
+                    f"({round(average_latency)} ms, {average_loss:.1f}%)."
+                )
         else:
             status = "Not ready"
-            reason = (
-                f"{title} may be unreliable at {average_latency:.0f} ms average latency "
-                f"and {average_loss:.1f}% packet loss."
-            )
-        activities[key] = {"status": status, "reason": reason}
+            if average_loss > loss_limit * 2 and average_latency <= latency_limit * 2:
+                cause = "loss"
+                reason = f"Needs ≤{loss_limit:g}% loss, you have {average_loss:.1f}%."
+            else:
+                cause = "latency"
+                reason = f"Needs under {latency_limit:.0f} ms, you have {round(average_latency)} ms."
+        activities[key] = {"status": status, "reason": reason, "cause": cause}
     return activities
 
 
-def calculate_network_health(devices: list[dict[str, object]]) -> dict[str, object]:
+def _factor_scores_for_cap(devices: list[dict[str, object]]) -> dict[str, int]:
+    """Compute lightweight 0-100 factor scores matching the 5 dashboard radar axes."""
+    if not devices:
+        return {}
+    reachable_latencies: list[float] = []
+    reachable_maximums: list[float] = []
+    spreads: list[float] = []
+    losses: list[float] = []
+    unreachable = 0
+    health_weight = 0.0
+    high_ports = 0
+    medium_ports = 0
+    new_devices = 0
+    for device in devices:
+        raw_loss = _device_metric(device, "packet_loss_pct", "packet_loss")
+        loss = min(100.0, max(0.0, raw_loss)) if raw_loss is not None else 0.0
+        avg = _device_metric(device, "avg_latency_ms", "avg_latency", "latency_ms")
+        if avg is not None and avg < 0.0:
+            avg = 0.0
+        maximum = _device_metric(device, "max_latency_ms", "max_latency")
+        if maximum is not None and maximum < 0.0:
+            maximum = 0.0
+        reachable = _is_reachable(device, loss)
+        losses.append(100.0 if not reachable else loss)
+        status = str(device.get("status", "")).strip().lower()
+        if not reachable:
+            unreachable += 1
+        elif status == "slow" or loss > 0.0 or (avg is not None and avg >= 100.0):
+            health_weight += 0.5
+        else:
+            health_weight += 1.0
+        if reachable and avg is not None:
+            resolved_max = max(avg, maximum) if maximum is not None else avg
+            reachable_latencies.append(avg)
+            reachable_maximums.append(resolved_max)
+            spreads.append(max(0.0, resolved_max - avg))
+        for advisory in analyze_open_ports(device.get("open_ports", []) or []):
+            if advisory["risk"] == "High":
+                high_ports += 1
+            elif advisory["risk"] == "Medium":
+                medium_ports += 1
+        if device.get("is_new"):
+            new_devices += 1
+
+    reachable_count = len(devices) - unreachable
+    avg_lat = mean(reachable_latencies) if reachable_latencies else None
+    if avg_lat is None:
+        speed = 0
+    elif avg_lat <= 10.0:
+        speed = 100
+    elif avg_lat <= 25.0:
+        speed = round(max(0.0, min(100.0, 100.0 - (avg_lat - 10.0) * (5.0 / 15.0))))
+    elif avg_lat <= 50.0:
+        speed = round(max(0.0, min(100.0, 95.0 - (avg_lat - 25.0) * (15.0 / 25.0))))
+    elif avg_lat <= 100.0:
+        speed = round(max(0.0, min(100.0, 80.0 - (avg_lat - 50.0) * (30.0 / 50.0))))
+    elif avg_lat <= 250.0:
+        speed = round(max(0.0, min(100.0, 50.0 - (avg_lat - 100.0) * (50.0 / 150.0))))
+    else:
+        speed = 0
+
+    if not spreads:
+        stability = 0
+    else:
+        eff_spread = mean(spreads) * 0.5 + max(spreads) * 0.5
+        if eff_spread <= 10.0:
+            spread_score = 100.0 - eff_spread * 0.5
+        elif eff_spread <= 30.0:
+            spread_score = 95.0 - (eff_spread - 10.0) * 0.75
+        elif eff_spread <= 100.0:
+            spread_score = 80.0 - (eff_spread - 30.0) * (45.0 / 70.0)
+        else:
+            spread_score = max(0.0, 35.0 - (eff_spread - 100.0) * 0.35)
+        spike_penalty = min(30.0, max(0.0, max(reachable_maximums) - 80.0) * 0.15)
+        stability = round(max(0.0, min(100.0, spread_score - spike_penalty)))
+
+    if reachable_count == 0:
+        packet_loss = 0
+    else:
+        eff_loss = mean(losses) * 0.6 + max(losses) * 0.4
+        if eff_loss <= 0.0:
+            packet_loss = 100
+        elif eff_loss <= 1.0:
+            packet_loss = round(max(0.0, min(100.0, 100.0 - eff_loss * 15.0)))
+        elif eff_loss <= 5.0:
+            packet_loss = round(max(0.0, min(100.0, 85.0 - (eff_loss - 1.0) * (35.0 / 4.0))))
+        elif eff_loss <= 15.0:
+            packet_loss = round(max(0.0, min(100.0, 50.0 - (eff_loss - 5.0) * (30.0 / 10.0))))
+        elif eff_loss < 30.0:
+            packet_loss = round(max(0.0, min(100.0, 20.0 - (eff_loss - 15.0) * (20.0 / 15.0))))
+        else:
+            packet_loss = 0
+
+    device_health = round(max(0.0, min(100.0, health_weight / len(devices) * 100.0)))
+    security = round(max(0.0, min(100.0, 100.0 - high_ports * 25.0 - medium_ports * 10.0 - new_devices * 15.0)))
+    return {
+        "speed": speed,
+        "stability": stability,
+        "packet_loss": packet_loss,
+        "device_health": device_health,
+        "security": security,
+    }
+
+
+def apply_critical_factor_cap(
+    score: float | int,
+    factor_scores: dict[str, int] | None = None,
+) -> tuple[str, str, bool]:
+    """Return (label, tone, was_capped), capping 'Good'/'Excellent' to 'Fair' if any factor < 50%."""
+    label, tone = score_band(score)
+    if factor_scores and any(value < 50 for value in factor_scores.values()):
+        if float(score) >= 75.0:
+            return "Fair", "warn", True
+    return label, tone, False
+
+
+def calculate_network_health(
+    devices: list[dict[str, object]],
+    radar_axes: dict[str, int] | None = None,
+) -> dict[str, object]:
     """Score avg latency (30%), max latency (20%), loss (25%), and reachability (25%)."""
     reachable: list[dict[str, object]] = []
     losses: list[float] = []
@@ -290,19 +418,27 @@ def calculate_network_health(devices: list[dict[str, object]]) -> dict[str, obje
         + loss_points * 0.25
         + reachability_points * 0.25
     )
-    if score >= 85:
-        label = "Excellent"
-    elif score >= 70:
-        label = "Good"
-    elif score >= 50:
-        label = "Fair"
-    else:
-        label = "Needs Attention"
+    factors = radar_axes if radar_axes is not None else _factor_scores_for_cap(devices)
+    label, tone, capped = apply_critical_factor_cap(score, factors)
     return {
         "score": int(score),
         "label": label,
+        "tone": tone,
+        "capped_by_critical_factor": capped,
         "activity_readiness": _readiness(average_latency, average_loss, device_count),
     }
+
+
+def score_band(score: float | int) -> tuple[str, str]:
+    """Map a 0-100 health score to its unified label and semantic tone."""
+    numeric = float(score)
+    if numeric >= 90.0:
+        return "Excellent", "ok"
+    if numeric >= 75.0:
+        return "Good", "ok"
+    if numeric >= 50.0:
+        return "Fair", "warn"
+    return "Poor", "bad"
 
 
 def _normalize_mac(mac_address: object) -> str:
@@ -421,6 +557,28 @@ def _trend_summary(
     return "Previous scan found; no comparable health metrics are available."
 
 
+_PLACEHOLDER_DEVICE_NAMES = frozenset({
+    "",
+    "-",
+    "—",
+    "n/a",
+    "unknown",
+    "unknown host",
+    "unknown vendor",
+    "unknown oui",
+    "unknown device",
+})
+
+
+def resolve_device_name(device: dict[str, object]) -> str:
+    """Return the best human-readable name for a device, never 'Unknown'."""
+    for field in ("nickname", "device_name", "hostname", "vendor", "ip_address"):
+        candidate = str(device.get(field) or "").strip()
+        if candidate.lower() not in _PLACEHOLDER_DEVICE_NAMES:
+            return candidate
+    return "Unnamed device"
+
+
 def generate_action_plan(
     devices: list[dict[str, object]],
     previous_summary: dict[str, object] | None = None,
@@ -431,7 +589,7 @@ def generate_action_plan(
 
     for device in devices:
         address = str(device.get("ip_address") or "this device")
-        identity = str(device.get("hostname") or address)
+        identity = resolve_device_name(device)
         loss = _device_metric(device, "packet_loss_pct", "packet_loss") or 0.0
         average = _device_metric(device, "avg_latency_ms", "avg_latency", "latency_ms")
         maximum = _device_metric(device, "max_latency_ms", "max_latency")

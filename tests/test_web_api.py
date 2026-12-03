@@ -644,3 +644,81 @@ def test_window_closing_shuts_down_api_before_disposing_window(
     assert web_window._window is None
     assert api is not None
     assert api.get_initial_state() == {"status": "closed"}
+
+
+def test_radar_details_and_scan_comparison_expose_measurements_and_deltas(tmp_path) -> None:
+    details = compute_radar_details([{
+        "avg_latency_ms": 241.6,
+        "max_latency_ms": 331.4,
+        "packet_loss_pct": 0,
+        "status": "Slow",
+        "open_ports": [],
+    }])
+    assert "242 ms" in details["speed"]["summary"]
+    assert "90 ms" in details["stability"]["summary"]
+    assert details["packet_loss"]["summary"] == "0% of test messages were lost."
+    assert details["device_health"]["summary"] == "0 of 1 device responding normally."
+    assert details["security"]["summary"] == "No risky open ports found."
+
+    database = DatabaseManager(tmp_path / "deltas.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [{
+            "ip_address": "192.168.1.1",
+            "hostname": "router",
+            "mac_address": "00:11:22:33:44:55",
+            "avg_latency_ms": 20,
+            "max_latency_ms": 30,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [],
+        }],
+        scan_id="baseline",
+        health_score=96,
+    )
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router",
+                "mac_address": "00:11:22:33:44:55",
+                "avg_latency_ms": 40,
+                "max_latency_ms": 70,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [21, 23, 445],
+            },
+            {
+                "ip_address": "192.168.1.25",
+                "hostname": "printer",
+                "mac_address": "aa:bb:cc:dd:ee:01",
+                "avg_latency_ms": 60,
+                "max_latency_ms": 90,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [],
+            },
+        ],
+        scan_id="latest",
+        health_score=88,
+    )
+
+    api = BlipWebApi(database)
+    try:
+        state = api.get_initial_state()
+    finally:
+        api.shutdown()
+
+    comp = state["scan_comparison"]
+    assert comp["has_previous"] is True
+    assert comp["current_device_count"] == 2
+    assert comp["device_delta"] == 1
+    assert comp["current_latency_ms"] == 50
+    assert comp["latency_delta_ms"] == 30
+    assert comp["current_max_latency_ms"] == 90
+    assert comp["max_latency_delta_ms"] == 60
+    assert comp["current_loss_pct"] == 0.0
+    assert state["action_plan"]["health"]["label"] == "Fair"
+    assert state["action_plan"]["health"]["tone"] == "warn"
+    assert state["action_plan"]["health"]["capped_by_critical_factor"] is True
