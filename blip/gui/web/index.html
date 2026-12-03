@@ -350,7 +350,8 @@
                     type="button"
                     aria-label="Help: what do the 5 radar axes mean?"
                     aria-haspopup="dialog"
-                    aria-controls="help-modal"
+                    aria-expanded="false"
+                    aria-controls="help-popover"
                     data-help-open
                     data-tooltip="Explain the 5 health axes"
                   >
@@ -400,7 +401,7 @@
                     <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-info"></use></svg></span>
                     <strong>Insights appear after a scan</strong>
                     <span>Get concise findings about your local network.</span>
-                    <button class="button button-primary" type="button" data-empty-scan><span>Scan network</span></button>
+                    <button class="button button-secondary" type="button" data-empty-scan><span>Scan network</span></button>
                   </div>
                 </div>
                 <ul class="insight-list" id="insights-list" hidden>
@@ -468,7 +469,7 @@
                     <span class="empty-state-icon" aria-hidden="true"><svg class="icon"><use href="#icon-scan"></use></svg></span>
                     <strong>Actions follow your scan</strong>
                     <span>Recommendations are based on local network results.</span>
-                    <button class="button button-primary" type="button" data-empty-scan><span>Scan network</span></button>
+                    <button class="button button-secondary" type="button" data-empty-scan><span>Scan network</span></button>
                   </div>
                 </div>
                 <div class="action-list" id="recommended-actions" hidden>
@@ -944,18 +945,18 @@
       </div>
     </div>
 
-    <dialog class="help-modal" id="help-modal" aria-modal="true" aria-labelledby="help-title" aria-describedby="help-intro">
-      <span class="sheet-grabber" aria-hidden="true"></span>
-      <div class="modal-header">
+    <div class="mac-popover" id="help-popover" role="dialog" aria-labelledby="help-title" aria-describedby="help-intro" hidden>
+      <span class="mac-popover-arrow" aria-hidden="true"></span>
+      <div class="popover-header">
         <div>
           <h2 id="help-title">Network Health Summary</h2>
           <p id="help-intro">Plain-English breakdown of the five scores in this chart.</p>
         </div>
-        <button class="icon-button modal-close" type="button" aria-label="Close help" data-help-close>
+        <button class="icon-button popover-close" type="button" aria-label="Close help" data-help-close>
           <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
         </button>
       </div>
-      <div class="help-content">
+      <div class="popover-body help-content">
         <section class="help-item">
           <h3>Speed</h3>
           <p>How fast devices respond on average (Avg Latency).</p>
@@ -1007,14 +1008,10 @@
           </div>
         </section>
       </div>
-      <div class="modal-footer">
-        <button class="button button-primary" type="button" data-help-close>Done</button>
-      </div>
-    </dialog>
+    </div>
 
-    <dialog class="help-modal" id="nickname-modal" aria-modal="true" aria-labelledby="nickname-title" aria-describedby="nickname-description">
-      <form id="nickname-form">
-        <span class="sheet-grabber" aria-hidden="true"></span>
+    <dialog class="mac-dialog mac-sheet-top" id="nickname-modal" aria-modal="true" aria-labelledby="nickname-title" aria-describedby="nickname-description">
+      <form id="nickname-form" method="dialog">
         <div class="modal-header">
           <div>
             <h2 id="nickname-title">Rename device</h2>
@@ -1024,7 +1021,7 @@
             <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
           </button>
         </div>
-        <div class="help-content nickname-content">
+        <div class="sheet-body nickname-content">
           <label class="field-label" for="nickname-input">Nickname</label>
           <label class="search-field">
             <span class="sr-only">Device nickname</span>
@@ -1039,6 +1036,22 @@
       </form>
     </dialog>
 
+    <dialog class="mac-dialog mac-alert-dialog" id="alert-dialog" role="alertdialog" aria-modal="true" aria-labelledby="alert-dialog-title" aria-describedby="alert-dialog-message">
+      <div class="alert-dialog-body">
+        <span class="alert-dialog-icon is-warn" id="alert-dialog-icon" aria-hidden="true">
+          <svg class="icon"><use href="#icon-alert"></use></svg>
+        </span>
+        <div class="alert-dialog-copy">
+          <h2 id="alert-dialog-title">Confirm action</h2>
+          <p id="alert-dialog-message">Are you sure you want to continue?</p>
+        </div>
+      </div>
+      <div class="alert-dialog-actions">
+        <button class="button button-secondary" id="alert-dialog-cancel" type="button">Cancel</button>
+        <button class="button button-primary" id="alert-dialog-confirm" type="button">Continue</button>
+      </div>
+    </dialog>
+
     <script>
       (() => {
         const pageButtons = document.querySelectorAll("[data-page-target]");
@@ -1046,8 +1059,8 @@
         const toolbarGroups = document.querySelectorAll(".toolbar-group[data-toolbar-pages]");
         const themeSegments = document.querySelectorAll("[data-theme-option]");
         const mainContent = document.getElementById("main-content");
-        const helpModal = document.getElementById("help-modal");
         const helpOpenButtons = document.querySelectorAll("[data-help-open]");
+        void helpOpenButtons;
 
         function setTheme(theme, persist) {
           const isDark = theme === "dark";
@@ -1126,30 +1139,6 @@
           });
         });
 
-        let lastFocusedTrigger = null;
-
-        helpOpenButtons.forEach((button) => {
-          button.addEventListener("click", () => {
-            if (!helpModal.open) {
-              lastFocusedTrigger = document.activeElement;
-              helpModal.showModal();
-            }
-          });
-        });
-        helpModal.querySelectorAll("[data-help-close]").forEach((button) => {
-          button.addEventListener("click", () => helpModal.close());
-        });
-        helpModal.addEventListener("click", (event) => {
-          if (event.target === helpModal) {
-            helpModal.close();
-          }
-        });
-        helpModal.addEventListener("close", () => {
-          if (lastFocusedTrigger && typeof lastFocusedTrigger.focus === "function" && lastFocusedTrigger.isConnected) {
-            lastFocusedTrigger.focus();
-          }
-          lastFocusedTrigger = null;
-        });
         document.querySelector("[data-dismiss-alert]").addEventListener("click", () => {
           document.getElementById("network-alert").hidden = true;
         });

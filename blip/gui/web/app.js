@@ -89,6 +89,9 @@
   let liveWatchRunning = false;
   let pendingNicknameDevice = null;
   let lastFocusedNicknameTrigger = null;
+  let lastFocusedHelpTrigger = null;
+  let lastFocusedAlertTrigger = null;
+  let activeAlertResolver = null;
   let pendingPortScan = null;
   let copyFeedbackTimer = null;
   let tooltipTimer = null;
@@ -355,7 +358,7 @@
     if (sharedCopy.help_modal_title) setText("help-title", sharedCopy.help_modal_title);
     if (sharedCopy.help_modal_intro) setText("help-intro", sharedCopy.help_modal_intro);
     const items = Array.isArray(sharedCopy.help_items) ? sharedCopy.help_items : [];
-    document.querySelectorAll("#help-modal .help-item").forEach((section, index) => {
+    document.querySelectorAll("#help-popover .help-item").forEach((section, index) => {
       const item = items[index];
       if (!Array.isArray(item)) return;
       [section.querySelector("h3"), section.querySelector("p"), section.querySelector(".help-good-label") || section.querySelector("span")]
@@ -744,10 +747,148 @@
     });
   }
 
+  function getFocusableElements(container) {
+    if (!container) return [];
+    const selector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(container.querySelectorAll(selector)).filter((el) => {
+      if (el.hidden) return false;
+      const style = window.getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden";
+    });
+  }
+
+  function trapTabFocus(container, event) {
+    if (event.key !== "Tab") return;
+    const focusables = getFocusableElements(container);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !container.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !container.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function positionHelpPopover(trigger, popover) {
+    if (!trigger || !popover) return;
+    const margin = 12;
+    const gap = 8;
+    const rect = trigger.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+    let left = rect.right - popRect.width;
+    left = clamp(left, margin, Math.max(margin, window.innerWidth - popRect.width - margin));
+    let top = rect.bottom + gap;
+    let placement = "bottom";
+    if (top + popRect.height > window.innerHeight - margin && rect.top - popRect.height - gap >= margin) {
+      top = rect.top - popRect.height - gap;
+      placement = "top";
+    }
+    top = clamp(top, margin, Math.max(margin, window.innerHeight - popRect.height - margin));
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+    popover.dataset.placement = placement;
+
+    const arrow = popover.querySelector(".mac-popover-arrow");
+    if (arrow) {
+      const anchorCenter = rect.left + rect.width / 2;
+      const arrowLeft = clamp(anchorCenter - left - 5, 14, Math.max(14, popRect.width - 24));
+      arrow.style.left = `${Math.round(arrowLeft)}px`;
+      if (placement === "top") {
+        arrow.style.top = "";
+        arrow.style.bottom = "-6px";
+      } else {
+        arrow.style.bottom = "";
+        arrow.style.top = "-6px";
+      }
+    }
+  }
+
+  function openHelpPopover(trigger) {
+    const popover = document.getElementById("help-popover");
+    if (!popover) return;
+    hideTooltip();
+    if (!popover.hidden) {
+      closeHelpPopover(true);
+      return;
+    }
+    lastFocusedHelpTrigger = trigger || document.activeElement;
+    popover.hidden = false;
+    positionHelpPopover(trigger || document.getElementById("radar-help-button"), popover);
+    document.querySelectorAll("[data-help-open]").forEach((btn) => btn.setAttribute("aria-expanded", "true"));
+    const closeBtn = popover.querySelector("[data-help-close]");
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function closeHelpPopover(restoreFocus = true) {
+    const popover = document.getElementById("help-popover");
+    if (!popover || popover.hidden) return;
+    popover.hidden = true;
+    document.querySelectorAll("[data-help-open]").forEach((btn) => btn.setAttribute("aria-expanded", "false"));
+    if (restoreFocus && lastFocusedHelpTrigger && typeof lastFocusedHelpTrigger.focus === "function" && lastFocusedHelpTrigger.isConnected) {
+      lastFocusedHelpTrigger.focus();
+    }
+    lastFocusedHelpTrigger = null;
+  }
+
+  function closeAlertDialog(confirmed) {
+    const dialog = document.getElementById("alert-dialog");
+    const resolver = activeAlertResolver;
+    activeAlertResolver = null;
+    if (dialog && dialog.open) dialog.close();
+    if (lastFocusedAlertTrigger && typeof lastFocusedAlertTrigger.focus === "function" && lastFocusedAlertTrigger.isConnected) {
+      lastFocusedAlertTrigger.focus();
+    }
+    lastFocusedAlertTrigger = null;
+    if (typeof resolver === "function") resolver(Boolean(confirmed));
+  }
+
+  function openAlertDialog({
+    title = "Notice",
+    message = "",
+    tone = "warn",
+    confirmLabel = "OK",
+    cancelLabel = "",
+  }) {
+    const dialog = document.getElementById("alert-dialog");
+    if (!dialog) return Promise.resolve(false);
+    if (activeAlertResolver) closeAlertDialog(false);
+    hideTooltip();
+    closeHelpPopover(false);
+    lastFocusedAlertTrigger = document.activeElement;
+    const safeTone = ["warn", "bad", "info"].includes(tone) ? tone : "warn";
+    const iconBox = document.getElementById("alert-dialog-icon");
+    if (iconBox) {
+      iconBox.className = `alert-dialog-icon is-${safeTone}`;
+      iconBox.innerHTML = icon(
+        safeTone === "bad" ? "x-circle" : safeTone === "info" ? "info-circle" : "alert-triangle",
+      );
+    }
+    setText("alert-dialog-title", title);
+    setText("alert-dialog-message", message);
+    const confirmBtn = document.getElementById("alert-dialog-confirm");
+    const cancelBtn = document.getElementById("alert-dialog-cancel");
+    if (confirmBtn) confirmBtn.textContent = confirmLabel || "OK";
+    if (cancelBtn) {
+      cancelBtn.hidden = !cancelLabel;
+      if (cancelLabel) cancelBtn.textContent = cancelLabel;
+    }
+    if (!dialog.open) dialog.showModal();
+    if (confirmBtn) confirmBtn.focus();
+    return new Promise((resolve) => {
+      activeAlertResolver = resolve;
+    });
+  }
+
   function navigateToPage(name) {
     const target = document.querySelector(`[data-page="${name}"]`);
     if (!target) return;
     hideTooltip();
+    closeHelpPopover(false);
     setText("topbar-page-title", PAGE_TITLES[name] || "Dashboard");
     document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page !== target; });
     document.querySelectorAll(".toolbar-group[data-toolbar-pages]").forEach((group) => {
@@ -911,7 +1052,10 @@
         "aria-label",
         `${displayName}${device.is_new ? ", new device" : ""}, ${ip || "unknown IP"}. Press Enter to rename.`,
       );
-      row.addEventListener("click", () => openNicknameEditor(device));
+      row.addEventListener("click", () => {
+        if (window.getSelection && window.getSelection().toString().trim()) return;
+        openNicknameEditor(device);
+      });
       row.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
@@ -954,7 +1098,12 @@
   function openNicknameEditor(device) {
     const rawMac = String(device.mac_address || "").trim();
     if (!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(rawMac)) {
-      showActionStatus("This device has no valid MAC address, so it cannot be renamed.", "warn");
+      openAlertDialog({
+        title: "Device cannot be renamed",
+        message: "This device has no valid MAC address recorded yet, so a persistent nickname cannot be saved.",
+        tone: "warn",
+        confirmLabel: "OK",
+      });
       return;
     }
     lastFocusedNicknameTrigger = document.activeElement;
@@ -1390,18 +1539,36 @@
       setScanRunning(true);
     } catch (error) {
       setConnectionStatus("Scan could not start", "bad");
-      showActionStatus(error.message, "bad");
+      openAlertDialog({
+        title: "Cannot scan local network",
+        message: error.message || "No active private network adapter was detected.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
     }
   }
 
   async function cancelScan() {
+    const confirmed = await openAlertDialog({
+      title: "Stop network scan?",
+      message: "Hosts already discovered will remain in the table, and remaining addresses will be skipped.",
+      tone: "warn",
+      confirmLabel: "Stop scan",
+      cancelLabel: "Keep scanning",
+    });
+    if (!confirmed) return;
     try {
       const result = await getBridge().cancel_scan();
       if (result && result.status === "cancelling") setText("scan-progress-label", "Stopping scan…");
       if (result && result.status === "not_running") setScanRunning(false);
       if (result && result.status === "closed") throw new Error("The local BLIP window is closing.");
     } catch (error) {
-      showActionStatus(error.message, "bad");
+      openAlertDialog({
+        title: "Could not stop scan",
+        message: error.message || "Unable to communicate with the local scanner.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
     }
   }
 
@@ -1824,11 +1991,69 @@
     nicknameModal.addEventListener("click", (event) => {
       if (event.target === nicknameModal) nicknameModal.close();
     });
+    nicknameModal.addEventListener("keydown", (event) => {
+      trapTabFocus(nicknameModal, event);
+    });
     nicknameModal.addEventListener("close", () => {
       if (lastFocusedNicknameTrigger && typeof lastFocusedNicknameTrigger.focus === "function" && lastFocusedNicknameTrigger.isConnected) {
         lastFocusedNicknameTrigger.focus();
       }
       lastFocusedNicknameTrigger = null;
+    });
+
+    const alertDialog = document.getElementById("alert-dialog");
+    document.getElementById("alert-dialog-confirm").addEventListener("click", () => closeAlertDialog(true));
+    document.getElementById("alert-dialog-cancel").addEventListener("click", () => closeAlertDialog(false));
+    alertDialog.addEventListener("click", (event) => {
+      if (event.target === alertDialog) closeAlertDialog(false);
+    });
+    alertDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeAlertDialog(false);
+    });
+    alertDialog.addEventListener("keydown", (event) => {
+      trapTabFocus(alertDialog, event);
+      if (event.key === "Enter" && !event.target.closest("button")) {
+        event.preventDefault();
+        closeAlertDialog(true);
+      }
+    });
+
+    const helpPopover = document.getElementById("help-popover");
+    document.querySelectorAll("[data-help-open]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openHelpPopover(button);
+      });
+    });
+    helpPopover.querySelectorAll("[data-help-close]").forEach((button) => {
+      button.addEventListener("click", () => closeHelpPopover(true));
+    });
+    helpPopover.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeHelpPopover(true);
+        return;
+      }
+      trapTabFocus(helpPopover, event);
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (helpPopover && !helpPopover.hidden) {
+        if (!helpPopover.contains(event.target) && !event.target.closest("[data-help-open]")) {
+          closeHelpPopover(false);
+        }
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && helpPopover && !helpPopover.hidden) {
+        event.preventDefault();
+        closeHelpPopover(true);
+      }
+    });
+    window.addEventListener("resize", () => {
+      if (helpPopover && !helpPopover.hidden) {
+        positionHelpPopover(lastFocusedHelpTrigger || document.getElementById("radar-help-button"), helpPopover);
+      }
     });
     initTooltips();
 
@@ -1849,7 +2074,12 @@
     window.addEventListener("blip:scan-error", (event) => {
       setScanRunning(false);
       setConnectionStatus("Scan failed", "bad");
-      showActionStatus(event.detail && event.detail.message || "The network scan failed.");
+      openAlertDialog({
+        title: "Network scan failed",
+        message: event.detail && event.detail.message || "No active private network could be scanned.",
+        tone: "bad",
+        confirmLabel: "OK",
+      });
     });
     window.addEventListener("blip:troubleshoot-complete", (event) => handleTroubleshoot(event.detail || {}));
     window.addEventListener("blip:troubleshoot-error", (event) => {
