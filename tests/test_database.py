@@ -160,3 +160,35 @@ def test_nickname_mac_normalization_migration_and_validation(tmp_path) -> None:
     assert database.get_known_macs() == {"AA:BB:CC:DD:EE:11"}
     with pytest.raises(ValueError, match="MAC"):
         database.set_device_nickname("Unknown", "Invalid")
+
+
+def test_clear_all_data_removes_scans_devices_profiles_and_findings(tmp_path) -> None:
+    database = DatabaseManager(tmp_path / "blip.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.10",
+                "hostname": "laptop",
+                "mac_address": "AA:BB:CC:DD:EE:10",
+                "avg_latency_ms": 18,
+                "max_latency_ms": 25,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [],
+            }
+        ],
+        scan_id="scan-1",
+        health_score=94,
+        avg_latency=18.0,
+    )
+    database.set_device_nickname("AA:BB:CC:DD:EE:10", "Work Laptop")
+    database.set_finding_expected("192.168.1.10:22", True)
+
+    database.clear_all_data()
+
+    assert database.scan_history() == []
+    assert database.latest_scan() is None
+    assert database.get_nicknames() == {}
+    assert database.get_known_macs() == set()
+    assert database.get_expected_findings() == []

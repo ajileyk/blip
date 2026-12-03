@@ -651,18 +651,30 @@ class _ApiController:
             )
         action_plan = generate_action_plan(devices, previous) if current_scan else {}
         trend_points = []
-        for item in history or []:
+        for item in reversed(list(history or [])):
+            item_devices = item.get("devices")
+            device_list = item_devices if isinstance(item_devices, list) else []
             score = item.get("health_score")
             if score is None:
-                item_devices = item.get("devices")
-                score = generate_action_plan(
-                    item_devices if isinstance(item_devices, list) else []
-                )["health"]["score"]
+                score = generate_action_plan(device_list)["health"]["score"]
+            avg_lat = _number(item.get("avg_latency"))
+            if avg_lat is None:
+                lat_values = _device_values(
+                    device_list, "avg_latency_ms", "avg_latency", "latency_ms"
+                )
+                avg_lat = (
+                    round(sum(lat_values) / len(lat_values), 2)
+                    if lat_values
+                    else None
+                )
+            else:
+                avg_lat = round(avg_lat, 2)
             trend_points.append(
                 {
                     "scan_id": item.get("scan_id"),
                     "timestamp": item.get("timestamp") or item.get("started_at"),
                     "score": score,
+                    "avg_latency": avg_lat,
                 }
             )
         radar_axes, radar_details = _evaluate_radar(devices)
@@ -836,18 +848,27 @@ class _ApiController:
 
             action_plan = generate_action_plan(devices, previous)
             stats = calculate_statistics(devices)
+            lat_values = _device_values(
+                devices, "avg_latency_ms", "avg_latency", "latency_ms"
+            )
+            avg_latency = (
+                round(sum(lat_values) / len(lat_values), 2)
+                if lat_values
+                else stats["average_latency_ms"]
+            )
             timestamp = datetime.now(timezone.utc).isoformat()
             scan_id = self.database.save_scan(
                 network.subnet,
                 devices,
                 duration_sec=time.perf_counter() - started,
                 health_score=int(action_plan["health"]["score"]),
-                avg_latency=stats["average_latency_ms"],
+                avg_latency=avg_latency,
                 packet_loss=stats["average_packet_loss"],
             )
             self.database.upsert_device_profiles(devices, timestamp)
-            scan = self.database.latest_scan()
-            payload = self._scan_payload(scan)
+            history = self.database.scan_history(limit=20)
+            scan = history[0] if history else self.database.latest_scan()
+            payload = self._scan_payload(scan, history)
             payload["cancelled"] = cancel_event.is_set()
             payload["scan_id"] = scan_id
             self._emit("blip:scan-complete", payload)
@@ -1359,6 +1380,25 @@ class _ApiController:
             logger.exception("Could not copy the support summary.")
             return {"status": "error", "text": "", "message": str(exc)}
 
+    def clear_results(self) -> dict[str, object]:
+        """Clear saved scans, device profiles, and expected findings."""
+        with self._lock:
+            if self._closed:
+                return {"status": "closed"}
+            if self._scan_cancel is not None:
+                self._scan_cancel.set()
+            if self._live_watch_stop is not None:
+                self._live_watch_stop.set()
+            self._latest_scan = None
+            self._last_troubleshoot = {}
+            self._network_info = {}
+        try:
+            self.database.clear_all_data()
+            return {"status": "cleared", "state": self.get_initial_state()}
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.exception("Could not clear saved results.")
+            return {"status": "error", "message": str(exc)}
+
     def shutdown(self) -> None:
         """Signal active background workers to stop as the window closes."""
         with self._lock:
@@ -1491,6 +1531,10 @@ class BlipWebApi:
             if controller
             else {"status": "closed", "text": ""}
         )
+
+    def clear_results(self) -> dict[str, object]:
+        controller = _controller_for(self)
+        return controller.clear_results() if controller else {"status": "closed"}
 
     def shutdown(self) -> None:
         controller = _controller_for(self)

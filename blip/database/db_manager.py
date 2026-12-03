@@ -455,6 +455,15 @@ class DatabaseManager:
                 )
         return self.get_expected_findings()
 
+    def clear_all_data(self) -> None:
+        """Delete all saved scans, devices, nicknames, and expected findings."""
+        self.initialize()
+        with self._session() as connection:
+            connection.execute("DELETE FROM devices")
+            connection.execute("DELETE FROM scans")
+            connection.execute("DELETE FROM device_profiles")
+            connection.execute("DELETE FROM expected_findings")
+
     @staticmethod
     def normalize_mac(mac_address: object) -> str:
         """Normalize a MAC address to uppercase colon format (AA:BB:CC:DD:EE:FF)."""

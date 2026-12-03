@@ -46,7 +46,12 @@ def test_initial_state_includes_latest_scan_trend_and_shared_copy(tmp_path) -> N
     assert state["latest_scan"]["devices"][0]["nickname"] == "Living Room"
     assert state["latest_scan"]["devices"][0]["device_type"] == "tv"
     assert state["trend_points"] == [
-        {"scan_id": "first", "timestamp": state["latest_scan"]["timestamp"], "score": 90}
+        {
+            "scan_id": "first",
+            "timestamp": state["latest_scan"]["timestamp"],
+            "score": 90,
+            "avg_latency": 20.0,
+        }
     ]
     assert state["copy"]["buttons"]["scan_network"] == "Scan network"
     assert state["glossary"]
@@ -730,3 +735,66 @@ def test_radar_details_and_scan_comparison_expose_measurements_and_deltas(tmp_pa
     assert state["action_plan"]["health"]["label"] == "Fair"
     assert state["action_plan"]["health"]["tone"] == "warn"
     assert state["action_plan"]["health"]["capped_by_critical_factor"] is True
+
+
+def test_trend_points_track_latency_across_scans_and_clear_results(tmp_path) -> None:
+    database = DatabaseManager(tmp_path / "blip.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router",
+                "mac_address": "00:11:22:33:44:55",
+                "avg_latency_ms": 14,
+                "max_latency_ms": 22,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [],
+            }
+        ],
+        scan_id="scan-a",
+        started_at="2026-01-01T10:00:00+00:00",
+        health_score=96,
+        avg_latency=14.0,
+    )
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router",
+                "mac_address": "00:11:22:33:44:55",
+                "avg_latency_ms": 48,
+                "max_latency_ms": 80,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [],
+            }
+        ],
+        scan_id="scan-b",
+        started_at="2026-01-01T10:05:00+00:00",
+        health_score=90,
+        avg_latency=48.0,
+    )
+    database.set_device_nickname("00:11:22:33:44:55", "Main Router")
+    database.set_finding_expected("00:11:22:33:44:55:23", True)
+
+    api = BlipWebApi(database)
+    try:
+        state = api.get_initial_state()
+        assert [p["scan_id"] for p in state["trend_points"]] == ["scan-a", "scan-b"]
+        assert [p["avg_latency"] for p in state["trend_points"]] == [14.0, 48.0]
+        assert [p["score"] for p in state["trend_points"]] == [96, 90]
+
+        cleared = api.clear_results()
+    finally:
+        api.shutdown()
+
+    assert cleared["status"] == "cleared"
+    empty_state = cleared["state"]
+    assert empty_state["latest_scan"] is None
+    assert empty_state["history"] == []
+    assert empty_state["trend_points"] == []
+    assert empty_state["nicknames"] == {}
+    assert empty_state["expected_findings"] == []

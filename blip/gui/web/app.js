@@ -1031,6 +1031,8 @@
   }
 
   function trendPointLatency(item) {
+    const itemDirect = number(item && (item.avg_latency ?? item.avg_latency_ms));
+    if (itemDirect !== null) return itemDirect;
     const scanId = item && item.scan_id;
     const matched = scanHistory.find((entry) => entry && entry.scan_id === scanId)
       || (latestScan && latestScan.scan_id === scanId ? latestScan : null);
@@ -1061,7 +1063,11 @@
       .slice(-16);
 
     const current = scoreValue() ?? (points.length ? points[points.length - 1].score : null);
-    if (current !== null && (!points.length || points[points.length - 1].score !== current)) {
+    const currentScanId = latestScan && latestScan.scan_id;
+    const alreadyPresent = currentScanId
+      ? points.some((p) => p.scan_id === currentScanId)
+      : (points.length && points[points.length - 1].score === current);
+    if (current !== null && (!points.length || !alreadyPresent)) {
       const latestLats = devices
         .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
         .filter((v) => v !== null);
@@ -1372,6 +1378,7 @@
     tone = "warn",
     confirmLabel = "OK",
     cancelLabel = "",
+    destructive = false,
   }) {
     const dialog = document.getElementById("alert-dialog");
     if (!dialog) return Promise.resolve(false);
@@ -1391,7 +1398,11 @@
     setText("alert-dialog-message", message);
     const confirmBtn = document.getElementById("alert-dialog-confirm");
     const cancelBtn = document.getElementById("alert-dialog-cancel");
-    if (confirmBtn) confirmBtn.textContent = confirmLabel || "OK";
+    if (confirmBtn) {
+      confirmBtn.textContent = confirmLabel || "OK";
+      confirmBtn.classList.toggle("button-destructive", Boolean(destructive));
+      confirmBtn.classList.toggle("button-primary", !destructive);
+    }
     if (cancelBtn) {
       cancelBtn.hidden = !cancelLabel;
       if (cancelLabel) cancelBtn.textContent = cancelLabel;
@@ -3207,10 +3218,22 @@
         : null;
       selectedReportScanId = scanKeyOf(latestScan) || null;
       selectedReportData = null;
-      const score = actionPlan.health && actionPlan.health.score || latestScan.health_score;
+      const score = (actionPlan.health && actionPlan.health.score) ?? latestScan.health_score;
       const id = payload.scan_id || latestScan.scan_id;
-      if (score !== undefined && !trendPoints.some((item) => item.scan_id === id)) {
-        trendPoints.push({ scan_id: id, timestamp: latestScan.timestamp || latestScan.started_at, score });
+      if (Array.isArray(payload.trend_points) && payload.trend_points.length) {
+        trendPoints = payload.trend_points.slice();
+      } else if (score !== undefined && !trendPoints.some((item) => item.scan_id === id)) {
+        const directAvgLat = number(latestScan.avg_latency ?? latestScan.avg_latency_ms);
+        const deviceLats = devices
+          .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
+          .filter((v) => v !== null);
+        const avgLat = directAvgLat ?? (deviceLats.length ? deviceLats.reduce((s, v) => s + v, 0) / deviceLats.length : null);
+        trendPoints.push({
+          scan_id: id,
+          timestamp: latestScan.timestamp || latestScan.started_at,
+          score,
+          avg_latency: avgLat,
+        });
       }
       renderAll(payload.radar_axes || {});
     }
@@ -3923,6 +3946,48 @@
     document.getElementById("ping-once-clear")?.addEventListener("click", () => {
       pingOnceResults = [];
       renderPingOnceTable();
+    });
+    document.getElementById("clear-results-button")?.addEventListener("click", async () => {
+      const confirmed = await openAlertDialog({
+        title: "Clear saved results?",
+        message: "This removes scan history, device nicknames, and expected-finding marks from this PC.",
+        tone: "warn",
+        confirmLabel: "Clear",
+        cancelLabel: "Cancel",
+        destructive: true,
+      });
+      if (!confirmed) return;
+      try {
+        const result = await getBridge().clear_results();
+        if (result && result.status === "closed") throw new Error("The local BLIP window is closing.");
+        if (result && result.status === "error") throw new Error(result.message || "Could not clear saved results.");
+        liveHistory = [];
+        pingOnceResults = [];
+        securityResults.clear();
+        trustedDevices.clear();
+        expectedFindings.clear();
+        deviceHistoryCache.clear();
+        inspectedDeviceKey = "";
+        selectedReportScanId = null;
+        selectedReportData = null;
+        selectedSecurityFindingKey = "";
+        latestScanComparison = null;
+        setLiveWatchState(false);
+        setResultPanel("Click Run connection check to test your Wi-Fi, router, and internet.", []);
+        closeDeviceInspector(false);
+        updateState((result && result.state) || {});
+        renderPingOnceTable();
+        renderLiveChart();
+        setConnectionStatus("Ready", "neutral");
+        showHudToast("Saved results cleared");
+      } catch (error) {
+        openAlertDialog({
+          title: "Could not clear results",
+          message: error.message || "Unable to clear saved results.",
+          tone: "bad",
+          confirmLabel: "OK",
+        });
+      }
     });
     document.getElementById("live-watch-target")?.addEventListener("change", () => {
       if (!liveHistory.length) renderLiveChart();
