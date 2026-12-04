@@ -27,14 +27,18 @@ Key Features
   Score & latency trend chart, rule-based Insights, and 1-click 3-hop
   connection troubleshooting (Adapter / Router / 1.1.1.1-8.8.8.8 + DNS).
 - Devices: Searchable, sortable, filtered device table with latency range bars,
-  ARP/psutil MAC discovery, offline IEEE OUI vendor lookup, persistent custom
-  nicknames, and a docked Device Inspector drawer.
+  ARP/psutil MAC discovery (with multicast filtering and randomized Wi-Fi MAC
+  detection), offline IEEE MA-L/MA-M/MA-S OUI vendor lookup, persistent custom
+  nicknames and vendor overrides, and a docked Device Inspector showing scanned
+  open ports immediately.
 - Live Watch: Real-time 1s/2s ICMP monitoring chart (up to 90 samples,
   100 ms threshold line, Min/Avg/Max/Loss stats) plus an inline Ping once table.
-- Reports: Historical scan list with sparkline preview, Priority actions,
-  scan-over-scan comparisons, Copy summary, Export HTML, and Export PDF.
-- Security: Private-IPv4 TCP port scanner, plain-English risk advisories,
-  New device alerts, Expected-finding suppression, and Re-check port.
+- Reports: Historical scan list (newest-first, defaulted to the latest scan)
+  with sparkline preview, Priority actions, scan-over-scan comparisons, Copy
+  summary, Export HTML, and Export PDF.
+- Security: Automatic multi-device port sweep on scans, toolbar "All devices"
+  filter + Rescan ports, plain-English risk advisories, New device alerts,
+  Expected-finding suppression, and Re-check port.
 - Controls: Light/Dark appearance toggle, keyboard navigation, and Clear
   results reset with confirmation dialog.
 
