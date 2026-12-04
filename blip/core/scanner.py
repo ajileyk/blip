@@ -41,6 +41,32 @@ class NetworkInfo:
         return ipaddress.ip_network(self.subnet)
 
 
+_VIRTUAL_INTERFACE_KEYWORDS = (
+    "radmin",
+    "vpn",
+    "virtual",
+    "hamachi",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "vethernet",
+    "hyper-v",
+    "wsl",
+    "vmware",
+    "virtualbox",
+    "docker",
+    "bluetooth",
+    "loopback",
+)
+
+
+def is_virtual_interface(interface_name: str) -> bool:
+    """Return True when an interface name belongs to a virtual, VPN, or tunnel adapter."""
+    lowered = str(interface_name or "").casefold()
+    return any(keyword in lowered for keyword in _VIRTUAL_INTERFACE_KEYWORDS)
+
+
 def _is_private_network(network: ipaddress.IPv4Network) -> bool:
     return (
         network.is_private
@@ -52,7 +78,7 @@ def _is_private_network(network: ipaddress.IPv4Network) -> bool:
 
 
 def _private_ipv4_address(address: str) -> ipaddress.IPv4Address | None:
-    """Return a usable private IPv4 address, rejecting loopback and link-local."""
+    """Return a usable private IPv4 address, rejecting loopback, link-local, unspecified, and multicast."""
     try:
         candidate = ipaddress.ip_address(address)
     except ValueError:
@@ -62,6 +88,8 @@ def _private_ipv4_address(address: str) -> ipaddress.IPv4Address | None:
         and candidate.is_private
         and not candidate.is_loopback
         and not candidate.is_link_local
+        and not candidate.is_unspecified
+        and not candidate.is_multicast
     ):
         return candidate
     return None
@@ -108,25 +136,6 @@ def get_local_network_info() -> NetworkInfo:
     if psutil is not None:
         interface_stats = psutil.net_if_stats()
         candidates: list[tuple[bool, bool, str, str, str]] = []
-        # Prefer real Wi-Fi/Ethernet NICs over VPN or VM tunnels, even when a VPN owns the default route.
-        virtual_keywords = (
-            "radmin",
-            "vpn",
-            "virtual",
-            "hamachi",
-            "tailscale",
-            "zerotier",
-            "wireguard",
-            "openvpn",
-            "vethernet",
-            "hyper-v",
-            "wsl",
-            "vmware",
-            "virtualbox",
-            "docker",
-            "bluetooth",
-            "loopback",
-        )
         for name, addresses in psutil.net_if_addrs().items():
             interface_status = interface_stats.get(name)
             if interface_status is None or not interface_status.isup:
@@ -137,7 +146,8 @@ def get_local_network_info() -> NetworkInfo:
                 candidate = _private_ipv4_address(address.address)
                 if candidate is None:
                     continue
-                is_virtual = any(keyword in name.casefold() for keyword in virtual_keywords)
+                # Prefer real Wi-Fi/Ethernet NICs over VPN or VM tunnels, even when a VPN owns the default route.
+                is_virtual = is_virtual_interface(name)
                 candidates.append(
                     (
                         is_virtual,
@@ -170,6 +180,8 @@ def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
             command,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=timeout + 1,
             # Suppress console flashes per host when falling back to ping.exe in GUI mode.
@@ -179,13 +191,26 @@ def _ping_with_subprocess(ip_address: str, timeout: float) -> Optional[float]:
         return None
     if result.returncode != 0:
         return None
-    lowered = result.stdout.casefold()
+    stdout = result.stdout or ""
+    lowered = stdout.casefold()
     if "unreachable" in lowered or "timed out" in lowered or "100% loss" in lowered:
         return None
-    match = re.search(r"time[=<]\s*(\d+(?:\.\d+)?)\s*ms", result.stdout, re.IGNORECASE)
+    match = re.search(
+        r"time\s*[=<]\s*(\d+(?:[.,]\d+)?)\s*ms",
+        stdout,
+        re.IGNORECASE,
+    )
     if match is None:
-        match = re.search(r"[=<]\s*(\d+(?:\.\d+)?)\s*ms", result.stdout, re.IGNORECASE)
-    return float(match.group(1)) if match else None
+        match = re.search(
+            r"[=<]\s*(\d+(?:[.,]\d+)?)\s*ms",
+            stdout,
+            re.IGNORECASE,
+        )
+    if match is not None:
+        return float(match.group(1).replace(",", "."))
+    if re.search(r"<\s*1\s*ms", stdout, re.IGNORECASE):
+        return 1.0
+    return None
 
 
 def ping_host(ip_address: str, timeout: float = 1.0) -> Optional[float]:
@@ -222,14 +247,19 @@ def ping_metrics(ip_address: str, count: int = 4, timeout: float = 1.0) -> dict[
 def arp_lookup() -> dict[str, str]:
     """Parse Windows ``arp -a`` output into IPv4-to-MAC mappings."""
     try:
-        output = subprocess.run(
-            ["arp", "-a"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ).stdout
+        output = (
+            subprocess.run(
+                ["arp", "-a"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout
+            or ""
+        )
     except (OSError, subprocess.TimeoutExpired):
         return {}
     mapping: dict[str, str] = {}
@@ -252,7 +282,11 @@ def _local_mac_addresses() -> dict[str, str]:
         return {}
     mapping: dict[str, str] = {}
     mac_pattern = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
-    for _iface, addresses in psutil.net_if_addrs().items():
+    interface_stats = psutil.net_if_stats()
+    for iface, addresses in psutil.net_if_addrs().items():
+        status = interface_stats.get(iface)
+        if status is not None and not status.isup:
+            continue
         ipv4s: list[str] = []
         mac_found = ""
         for addr in addresses:

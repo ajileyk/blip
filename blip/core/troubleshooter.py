@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 import ipaddress
 import re
 import socket
 import subprocess
 
-from .scanner import get_local_network_info, ping_metrics
+from .scanner import get_local_network_info, is_virtual_interface, ping_metrics
 
 try:
     import psutil
@@ -27,6 +28,8 @@ def get_default_gateway() -> str | None:
             ["route", "print", "-4"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=5,
             creationflags=creationflags,
@@ -50,6 +53,8 @@ def get_default_gateway() -> str | None:
             ["ipconfig"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=5,
             creationflags=creationflags,
@@ -79,12 +84,12 @@ def get_default_gateway() -> str | None:
 
 
 def _check_adapter() -> dict[str, object]:
-    """Check that an up interface has a usable local IPv4 address."""
+    """Check that an up physical interface has a usable local IPv4 address."""
     if psutil is not None:
         stats = psutil.net_if_stats()
         addresses = psutil.net_if_addrs()
         for name, interface in stats.items():
-            if not interface.isup:
+            if not interface.isup or is_virtual_interface(name):
                 continue
             for address in addresses.get(name, []):
                 if address.family != socket.AF_INET:
@@ -98,6 +103,7 @@ def _check_adapter() -> dict[str, object]:
                     and not parsed.is_loopback
                     and not parsed.is_link_local
                     and not parsed.is_unspecified
+                    and not parsed.is_multicast
                 ):
                     return {
                         "connected": True,
@@ -111,6 +117,12 @@ def _check_adapter() -> dict[str, object]:
         }
 
     info = get_local_network_info()
+    if is_virtual_interface(info.interface):
+        return {
+            "connected": False,
+            "interface": None,
+            "ip_address": None,
+        }
     try:
         address = ipaddress.ip_address(info.ip_address)
     except ValueError:
@@ -120,11 +132,53 @@ def _check_adapter() -> dict[str, object]:
         and not address.is_loopback
         and not address.is_link_local
         and not address.is_unspecified
+        and not address.is_multicast
     )
     return {
         "connected": connected,
         "interface": info.interface if connected else None,
         "ip_address": info.ip_address if connected else None,
+    }
+
+
+def _resolve_dns_bounded(hostname: str, timeout: float = 0.75) -> tuple[bool, str | None]:
+    """Resolve *hostname* without blocking beyond the bounded scan probe budget."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(socket.gethostbyname, hostname)
+    try:
+        return True, future.result(timeout=max(0.1, timeout))
+    except (OSError, socket.gaierror, FuturesTimeout):
+        return False, None
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def probe_wan_connectivity(timeout: float = 0.65) -> dict[str, object]:
+    """Run a fast (<= 2s budget) fixed-endpoint internet & DNS reachability check."""
+    adapter = _check_adapter()
+    if not adapter.get("connected"):
+        return {
+            "internet_reachable": False,
+            "dns_resolved": False,
+            "fault_layer": "adapter",
+        }
+    # Use fixed public resolvers inside troubleshooter.py to classify LAN-only scans cleanly.
+    primary = ping_metrics("1.1.1.1", count=1, timeout=timeout)
+    external_reachable = float(primary.get("packet_loss_pct") or 0.0) < 100.0
+    if not external_reachable:
+        fallback = ping_metrics("8.8.8.8", count=1, timeout=timeout)
+        external_reachable = float(fallback.get("packet_loss_pct") or 0.0) < 100.0
+    if not external_reachable:
+        return {
+            "internet_reachable": False,
+            "dns_resolved": False,
+            "fault_layer": "isp",
+        }
+    dns_resolved, _ = _resolve_dns_bounded("google.com", timeout=timeout)
+    return {
+        "internet_reachable": True,
+        "dns_resolved": dns_resolved,
+        "fault_layer": "none" if dns_resolved else "dns",
     }
 
 

@@ -13,7 +13,13 @@ from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from ..core.analyzer import analyze_open_ports, generate_action_plan, resolve_device_name
+from ..core.analyzer import (
+    RADAR_AXES,
+    compute_radar_axes,
+    generate_action_plan,
+    resolve_device_name,
+)
+from ..core.paths import get_resource_root
 from ..core.troubleshooter import run_quick_troubleshoot
 from ..gui.copy import EMPTY_STATES, TROUBLESHOOTER_STEPPER_LABELS
 from ..gui.theme import RGB
@@ -104,9 +110,9 @@ def _clamp_score(value: float) -> int:
 
 def _tone_for_status(status: str) -> str:
     lowered = status.strip().lower()
-    if lowered in {"healthy", "ready", "excellent", "ok"}:
+    if lowered in {"healthy", "ready", "excellent", "good", "ok"}:
         return "ok"
-    if lowered in {"slow", "limited", "medium", "good", "fair"}:
+    if lowered in {"slow", "limited", "medium", "fair"}:
         return "warn"
     if lowered in {"unreachable", "not ready", "high", "needs attention", "poor"}:
         return "bad"
@@ -143,148 +149,27 @@ def _radar_axes_for_report(
     device_rows: list[dict[str, object]],
     provided_axes: object = None,
 ) -> list[dict[str, object]]:
-    if isinstance(provided_axes, dict) and all(
-        key in provided_axes for key, _ in _RADAR_AXES
-    ):
-        return [
-            {
-                "key": key,
-                "label": label,
-                "score": _clamp_score(_num(provided_axes.get(key)) or 0.0),
-                "tone": _tone_for_score(_num(provided_axes.get(key))),
-            }
-            for key, label in _RADAR_AXES
-        ]
-
-    if not device_rows:
-        return [
-            {"key": key, "label": label, "score": 0, "tone": "neutral"}
-            for key, label in _RADAR_AXES
-        ]
-
-    reachable_latencies: list[float] = []
-    reachable_maximums: list[float] = []
-    jitter_spreads: list[float] = []
-    losses: list[float] = []
-    unreachable_count = 0
-    health_weight_sum = 0.0
-    high_ports = 0
-    medium_ports = 0
-    new_devices = 0
-
-    for device in device_rows:
-        raw_loss = _metric(device, "packet_loss_pct", "packet_loss")
-        loss = min(100.0, max(0.0, raw_loss)) if raw_loss is not None else 0.0
-        avg = _metric(device, "avg_latency_ms", "avg_latency", "latency_ms")
-        if avg is not None and avg < 0.0:
-            avg = 0.0
-        maximum = _metric(device, "max_latency_ms", "max_latency")
-        if maximum is not None and maximum < 0.0:
-            maximum = 0.0
-        status = str(device.get("status", "")).strip().lower()
-        reachable = (
-            device.get("host_up") is not False
-            and status != "unreachable"
-            and loss < 100.0
-        )
-        losses.append(100.0 if not reachable else loss)
-        if not reachable:
-            unreachable_count += 1
-        elif status == "slow" or loss > 0.0 or (avg is not None and avg >= 100.0):
-            health_weight_sum += 0.5
-        else:
-            health_weight_sum += 1.0
-
-        if reachable and avg is not None:
-            resolved_max = max(avg, maximum) if maximum is not None else avg
-            reachable_latencies.append(avg)
-            reachable_maximums.append(resolved_max)
-            jitter_spreads.append(max(0.0, resolved_max - avg))
-
-        for advisory in analyze_open_ports(_normalize_ports(device.get("open_ports"))):
-            if advisory["risk"] == "High":
-                high_ports += 1
-            elif advisory["risk"] == "Medium":
-                medium_ports += 1
-        if device.get("is_new"):
-            new_devices += 1
-
-    reachable_count = len(device_rows) - unreachable_count
-    avg_latency = (
-        sum(reachable_latencies) / len(reachable_latencies)
-        if reachable_latencies
-        else None
+    source = (
+        provided_axes
+        if isinstance(provided_axes, dict)
+        and all(key in provided_axes for key, _ in RADAR_AXES)
+        else compute_radar_axes(device_rows)
     )
-    if avg_latency is None:
-        speed = 0
-    elif avg_latency <= 10.0:
-        speed = 100
-    elif avg_latency <= 25.0:
-        speed = _clamp_score(100.0 - (avg_latency - 10.0) * (5.0 / 15.0))
-    elif avg_latency <= 50.0:
-        speed = _clamp_score(95.0 - (avg_latency - 25.0) * (15.0 / 25.0))
-    elif avg_latency <= 100.0:
-        speed = _clamp_score(80.0 - (avg_latency - 50.0) * (30.0 / 50.0))
-    elif avg_latency <= 250.0:
-        speed = _clamp_score(50.0 - (avg_latency - 100.0) * (50.0 / 150.0))
-    else:
-        speed = 0
-
-    if not jitter_spreads:
-        stability = 0
-    else:
-        effective_spread = (sum(jitter_spreads) / len(jitter_spreads)) * 0.5 + max(jitter_spreads) * 0.5
-        if effective_spread <= 10.0:
-            spread_score = 100.0 - effective_spread * 0.5
-        elif effective_spread <= 30.0:
-            spread_score = 95.0 - (effective_spread - 10.0) * 0.75
-        elif effective_spread <= 100.0:
-            spread_score = 80.0 - (effective_spread - 30.0) * (45.0 / 70.0)
-        else:
-            spread_score = max(0.0, 35.0 - (effective_spread - 100.0) * 0.35)
-        spike_penalty = min(30.0, max(0.0, max(reachable_maximums) - 80.0) * 0.15)
-        stability = _clamp_score(spread_score - spike_penalty)
-
-    if reachable_count == 0:
-        packet_loss = 0
-    else:
-        effective_loss = (sum(losses) / len(losses)) * 0.6 + max(losses) * 0.4
-        if effective_loss <= 0.0:
-            packet_loss = 100
-        elif effective_loss <= 1.0:
-            packet_loss = _clamp_score(100.0 - effective_loss * 15.0)
-        elif effective_loss <= 5.0:
-            packet_loss = _clamp_score(85.0 - (effective_loss - 1.0) * (35.0 / 4.0))
-        elif effective_loss <= 15.0:
-            packet_loss = _clamp_score(50.0 - (effective_loss - 5.0) * (30.0 / 10.0))
-        elif effective_loss < 30.0:
-            packet_loss = _clamp_score(20.0 - (effective_loss - 15.0) * (20.0 / 15.0))
-        else:
-            packet_loss = 0
-
-    device_health = _clamp_score(health_weight_sum / len(device_rows) * 100.0)
-    security = _clamp_score(100.0 - high_ports * 25.0 - medium_ports * 10.0 - new_devices * 15.0)
-    score_map = {
-        "speed": speed,
-        "stability": stability,
-        "packet_loss": packet_loss,
-        "device_health": device_health,
-        "security": security,
-    }
     return [
         {
             "key": key,
             "label": label,
-            "score": score_map[key],
-            "tone": _tone_for_score(score_map[key]),
+            "score": _clamp_score(_num(source.get(key)) or 0.0),
+            "tone": _tone_for_score(_num(source.get(key))),
         }
-        for key, label in _RADAR_AXES
+        for key, label in RADAR_AXES
     ]
 
 
 def _format_devices(
     device_rows: list[dict[str, object]],
     ping_results: dict[str, object],
+    summary: dict[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, str]]:
     formatted: list[dict[str, object]] = []
     avg_values: list[float] = []
@@ -332,10 +217,12 @@ def _format_devices(
             "status_tone": _tone_for_status(status),
         })
 
-    fallback_avg = _num(ping_results.get("average_latency_ms"))
-    fallback_loss = _num(ping_results.get("average_packet_loss"))
+    canonical = summary or {}
+    fallback_avg = _num(canonical.get("avg_latency_ms", ping_results.get("average_latency_ms")))
+    fallback_max = _num(canonical.get("max_latency_ms", ping_results.get("max_latency_ms")))
+    fallback_loss = _num(canonical.get("packet_loss_pct", ping_results.get("average_packet_loss")))
     avg_latency = (sum(avg_values) / len(avg_values)) if avg_values else fallback_avg
-    peak_latency = max(max_values) if max_values else avg_latency
+    peak_latency = max(max_values) if max_values else (fallback_max if fallback_max is not None else avg_latency)
     avg_loss = (sum(loss_values) / len(loss_values)) if loss_values else fallback_loss
     kpis = {
         "devices_found": str(len(device_rows)),
@@ -426,9 +313,39 @@ def _report_context(
     device_rows = list(devices)
     network = network_info or {}
     metadata = scan_metadata or {}
-    plan = action_plan if action_plan is not None else generate_action_plan(
-        device_rows,
-        previous_summary=_as_dict(metadata.get("previous_summary")) or None,
+    wan_hint = None
+    if (
+        metadata.get("wan_reachable") is not None
+        or metadata.get("dns_resolved") is not None
+        or metadata.get("fault_layer") is not None
+    ):
+        wan_hint = {
+            "internet_reachable": metadata.get("wan_reachable"),
+            "dns_resolved": metadata.get("dns_resolved"),
+            "fault_layer": metadata.get("fault_layer"),
+        }
+    elif troubleshoot_result:
+        hops = _as_dict(troubleshoot_result.get("hops"))
+        internet_hop = _as_dict(hops.get("internet"))
+        dns_hop = _as_dict(hops.get("dns"))
+        if internet_hop or dns_hop or troubleshoot_result.get("fault_layer"):
+            wan_hint = {
+                "internet_reachable": internet_hop.get("reachable")
+                if "reachable" in internet_hop
+                else None,
+                "dns_resolved": dns_hop.get("resolved")
+                if "resolved" in dns_hop
+                else None,
+                "fault_layer": troubleshoot_result.get("fault_layer"),
+            }
+    plan = (
+        action_plan
+        if action_plan is not None
+        else generate_action_plan(
+            device_rows,
+            previous_summary=_as_dict(metadata.get("previous_summary")) or None,
+            wan_status=wan_hint,
+        )
     )
     health = _as_dict(plan.get("health"))
     readiness = _as_dict(health.get("activity_readiness"))
@@ -442,7 +359,9 @@ def _report_context(
         })
 
     raw_recs = [
-        item for item in (plan.get("recommendations") or []) if isinstance(item, dict)
+        item
+        for item in (plan.get("recommendations") or [])
+        if isinstance(item, dict) and not item.get("expected")
     ]
     raw_recs.sort(key=lambda item: _SEVERITY_RANK.get(str(item.get("severity", "Info")), 3))
 
@@ -533,8 +452,11 @@ def _report_context(
     score_num = _num(health.get("score"))
     score_val = int(round(score_num)) if score_num is not None else None
     health_label = str(health.get("label") or "Not available")
+    canonical_verdict = str(health.get("verdict") or "").strip()
     if not device_rows:
         health_verdict = EMPTY_STATES["devices"]["message"]
+    elif canonical_verdict:
+        health_verdict = canonical_verdict
     elif score_val is not None and score_val >= 90:
         health_verdict = "Your local network is fast and responsive with no major bottlenecks."
     elif score_val is not None and score_val >= 75:
@@ -544,11 +466,15 @@ def _report_context(
     else:
         health_verdict = "Your network shows noticeable latency, packet loss, or device issues."
 
-    formatted_devices, kpis = _format_devices(device_rows, ping_results or {})
+    formatted_devices, kpis = _format_devices(
+        device_rows,
+        ping_results or {},
+        summary=_as_dict(plan.get("summary")),
+    )
     duration_num = _num(metadata.get("duration_sec"))
     duration_display = f"{_fmt_num(duration_num)} s" if duration_num is not None else "—"
 
-    logo_path = Path(__file__).resolve().parents[2] / "assets" / "logo.png"
+    logo_path = get_resource_root() / "assets" / "logo.png"
     logo_data_uri = ""
     if logo_path.is_file():
         encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
@@ -560,6 +486,7 @@ def _report_context(
         if troubleshoot_result is not None
         else run_quick_troubleshoot()
     )
+    health_tone = str(health.get("tone") or _tone_for_score(score_num))
     return {
         "report_title": "BLIP Network Report",
         "logo_path": logo_path,
@@ -581,7 +508,7 @@ def _report_context(
         "health": health,
         "health_score": score_val if score_val is not None else "—",
         "health_label": health_label,
-        "health_tone": _tone_for_score(score_num),
+        "health_tone": health_tone,
         "health_verdict": health_verdict,
         "trend_summary": plan.get("trend_summary", "No scan-over-scan comparison available."),
         "radar_axes": _radar_axes_for_report(device_rows, plan.get("radar_axes")),
@@ -618,7 +545,7 @@ def generate_html_report(
     troubleshoot_result: dict[str, object] | None = None,
 ) -> Path:
     """Render a complete self-contained HTML report using the iOS-styled template."""
-    template_dir = Path(__file__).parents[2] / "templates"
+    template_dir = get_resource_root() / "templates"
     environment = Environment(
         loader=FileSystemLoader(template_dir),
         autoescape=select_autoescape(["html", "xml"]),
@@ -1298,13 +1225,22 @@ def format_support_summary(
     for device in devices:
         # Resolve device names with the same non-"Unknown" chain used in HTML and PDF reports.
         name = resolve_device_name(device)
-        average = device.get("avg_latency_ms", device.get("avg_latency", device.get("latency_ms", "—")))
-        maximum = device.get("max_latency_ms", device.get("max_latency", "—"))
-        loss = device.get("packet_loss_pct", device.get("packet_loss", 0))
+        loss = _metric(device, "packet_loss_pct", "packet_loss")
+        raw_status = str(device.get("status") or "Unknown")
+        reachable = (
+            device.get("host_up") is not False
+            and raw_status.strip().lower() != "unreachable"
+            and (loss is None or loss < 100.0)
+        )
+        average = _metric(device, "avg_latency_ms", "avg_latency", "latency_ms") if reachable else None
+        maximum = _metric(device, "max_latency_ms", "max_latency") if reachable else None
+        avg_text = f"{_fmt_num(average)} ms" if average is not None else "—"
+        max_text = f"{_fmt_num(maximum)} ms" if maximum is not None else "—"
+        loss_val = 100.0 if not reachable else (loss if loss is not None else 0.0)
         lines.append(
             f"- {name} | IP {device.get('ip_address', 'Unknown')} | "
-            f"Avg {average} ms | Max {maximum} ms | Loss {loss}% | "
-            f"Status {device.get('status', 'Unknown')}"
+            f"Avg {avg_text} | Max {max_text} | Loss {_fmt_num(loss_val)}% | "
+            f"Status {raw_status}"
         )
     lines.extend(["", "SECURITY FINDINGS"])
     for finding in context["security_findings"]:

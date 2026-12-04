@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from blip.core.paths import get_resource_root
 from blip.database.db_manager import DatabaseManager
 from blip.gui.web_api import BlipWebApi
 from blip.reporting.report_generator import default_report_filename
@@ -68,7 +69,9 @@ def launch_web_window(database: DatabaseManager | None = None) -> None:
 
     import webview
 
-    web_root = Path(__file__).resolve().parent / "web"
+    web_root = get_resource_root() / "blip" / "gui" / "web"
+    if not web_root.is_dir():
+        web_root = Path(__file__).resolve().parent / "web"
     index_path = web_root / "index.html"
     if not index_path.is_file():
         raise FileNotFoundError(f"BLIP web interface was not found: {index_path}")

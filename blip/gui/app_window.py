@@ -639,11 +639,12 @@ class BlipApp(tk.Tk):
             stats = calculate_statistics(self.devices)
             self.metric_values["devices"].configure(text=str(len(self.devices)))
             average = stats["average_latency_ms"]
+            loss_avg = stats["average_packet_loss"]
             self.metric_values["average"].configure(
-                text=f"{average:.0f} ms" if self.devices else "—"
+                text=f"{average:.0f} ms" if average is not None else "—"
             )
             self.metric_values["loss"].configure(
-                text=f"{stats['average_packet_loss']:.1f}%" if self.devices else "—"
+                text=f"{loss_avg:.1f}%" if loss_avg is not None else "—"
             )
 
         readiness = health.get("activity_readiness", {}) if isinstance(health, dict) else {}

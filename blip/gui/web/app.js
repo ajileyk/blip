@@ -23,22 +23,6 @@
     { key: "hd_streaming", label: "HD streaming", latencyLimit: 150, lossLimit: 2 },
     { key: "web_browsing", label: "Web browsing", latencyLimit: 250, lossLimit: 5 },
   ];
-  const PORT_DETAILS = {
-    21: { service: "FTP", risk: "High", meaning: "FTP can expose file transfers without encryption.", fix: "Turn FTP off if you don't use it. If needed, use an encrypted alternative and restrict access." },
-    22: { service: "SSH", risk: "Medium", meaning: "SSH allows remote command-line access to this device.", fix: "Keep it only if needed, use key-based access, and install device updates." },
-    23: { service: "Telnet", risk: "High", meaning: "Telnet allows remote access without encrypting login details.", fix: "Turn Telnet off and use a secure remote-access option only when required." },
-    25: { service: "SMTP", risk: "Medium", meaning: "SMTP is used to send email and may be intended on a mail server.", fix: "If this device isn't a mail server, disable the service or restrict it to trusted devices." },
-    53: { service: "DNS", risk: "Info", meaning: "DNS helps devices look up internet addresses and is often expected on routers.", fix: "Leave it enabled if your router provides DNS. Review the router's access settings if unexpected." },
-    80: { service: "HTTP", risk: "Medium", meaning: "HTTP can provide a web page or device settings without an encrypted connection.", fix: "Use HTTPS for administration when available, and disable the web service if you don't need it." },
-    135: { service: "Microsoft RPC", risk: "Medium", meaning: "Windows uses RPC for some local network services.", fix: "Keep Windows and the device firewall up to date. Restrict access to your private network." },
-    139: { service: "NetBIOS", risk: "Medium", meaning: "NetBIOS can support older Windows file and printer sharing.", fix: "Disable legacy sharing if unused, and keep file sharing limited to trusted networks." },
-    443: { service: "HTTPS", risk: "Info", meaning: "HTTPS is commonly used for secure web pages and device administration.", fix: "This is often expected. Keep the service updated and review it only if you don't recognize it." },
-    445: { service: "SMB", risk: "High", meaning: "SMB provides Windows file and printer sharing to other devices.", fix: "Turn off file sharing if unused, and restrict SMB to trusted devices on your private network." },
-    3306: { service: "MySQL", risk: "High", meaning: "MySQL accepts database connections from other devices.", fix: "Restrict database access to trusted devices or disable the service if it isn't needed." },
-    3389: { service: "Remote Desktop", risk: "High", meaning: "Remote Desktop allows other devices to control this Windows device.", fix: "Disable Remote Desktop if unused. If needed, restrict access and use strong account security." },
-    5900: { service: "VNC", risk: "High", meaning: "VNC can allow another device to view or control this device remotely.", fix: "Disable VNC if unused. If needed, secure it with authentication and restrict who can connect." },
-    8080: { service: "Alternate HTTP", risk: "Medium", meaning: "A web service is listening on an alternate port and may expose settings or content.", fix: "Check which app uses this service. Disable it if unneeded and restrict access if it is an admin page." },
-  };
   const ICONS = {
     router: '<path d="m5 10-2-5m16 5 2-5"></path><rect x="3" y="10" width="18" height="10" rx="2"></rect><path d="M7 15h.01M11 15h.01M15 15h.01"></path>',
     laptop: '<rect x="5" y="4" width="14" height="12" rx="1.5"></rect><path d="M3 20h18l-2-4H5z"></path>',
@@ -83,6 +67,9 @@
   let insights = [];
   let radarDetails = {};
   let latestRadarAxes = {};
+  let latestSummary = {};
+  let latestWanStatus = {};
+  let backendSecurityFindings = [];
   let networkInfo = {};
   let trendMode = "typical";
   let sortKey = "ip_address";
@@ -388,36 +375,66 @@
     el.replaceChildren(dot, text);
   }
 
-  function updateState(state) {
+  function updateState(state, options = {}) {
     if (!state || typeof state !== "object") throw new Error("BLIP returned an invalid initial state.");
-    latestScan = state.latest_scan || null;
+    const preserveMeta = Boolean(options.preserveMeta);
+    latestScan = state.latest_scan !== undefined ? (state.latest_scan || null) : (preserveMeta ? latestScan : null);
     devices = Array.isArray(latestScan && latestScan.devices) ? latestScan.devices.slice() : [];
-    scanHistory = Array.isArray(state.history) ? state.history.slice() : latestScan ? [latestScan] : [];
-    actionPlan = state.action_plan || {};
-    trendPoints = Array.isArray(state.trend_points) ? state.trend_points.slice() : [];
-    nicknames = state.nicknames && typeof state.nicknames === "object" ? state.nicknames : {};
-    sharedCopy = state.copy && typeof state.copy === "object" ? state.copy : {};
-    glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
-    insights = Array.isArray(state.insights) ? state.insights : [];
-    radarDetails = state.radar_details && typeof state.radar_details === "object" ? state.radar_details : {};
-    latestRadarAxes = state.radar_axes && typeof state.radar_axes === "object" ? { ...state.radar_axes } : {};
-    networkInfo = state.network_info && typeof state.network_info === "object" ? { ...state.network_info } : {};
+    if (Array.isArray(state.history)) scanHistory = state.history.slice();
+    else if (!preserveMeta) scanHistory = latestScan ? [latestScan] : [];
+    if (state.action_plan !== undefined) actionPlan = state.action_plan || {};
+    else if (!preserveMeta) actionPlan = {};
+    if (Array.isArray(state.trend_points)) trendPoints = state.trend_points.slice();
+    else if (!preserveMeta) trendPoints = [];
+    if (state.nicknames && typeof state.nicknames === "object") nicknames = state.nicknames;
+    else if (!preserveMeta) nicknames = {};
+    if (!preserveMeta || (state.copy && typeof state.copy === "object")) {
+      sharedCopy = state.copy && typeof state.copy === "object" ? state.copy : {};
+    }
+    if (!preserveMeta || Array.isArray(state.glossary)) {
+      glossaryItems = Array.isArray(state.glossary) ? state.glossary.slice() : [];
+    }
+    if (Array.isArray(state.insights)) insights = state.insights;
+    else if (!preserveMeta) insights = [];
+    if (state.radar_details && typeof state.radar_details === "object") radarDetails = state.radar_details;
+    else if (!preserveMeta) radarDetails = {};
+    if (state.radar_axes && typeof state.radar_axes === "object") latestRadarAxes = { ...state.radar_axes };
+    else if (actionPlan.radar_axes && typeof actionPlan.radar_axes === "object") latestRadarAxes = { ...actionPlan.radar_axes };
+    else if (!preserveMeta) latestRadarAxes = {};
+    if (state.summary && typeof state.summary === "object") latestSummary = { ...state.summary };
+    else if (actionPlan.summary && typeof actionPlan.summary === "object") latestSummary = { ...actionPlan.summary };
+    else if (!preserveMeta) latestSummary = {};
+    if (state.wan_status && typeof state.wan_status === "object") latestWanStatus = { ...state.wan_status };
+    else if (actionPlan.wan_status && typeof actionPlan.wan_status === "object") latestWanStatus = { ...actionPlan.wan_status };
+    else if (!preserveMeta) latestWanStatus = {};
+    if (Array.isArray(state.security_findings)) backendSecurityFindings = state.security_findings.slice();
+    else if (Array.isArray(actionPlan.security_findings)) backendSecurityFindings = actionPlan.security_findings.slice();
+    else if (!preserveMeta) backendSecurityFindings = [];
+    if (state.network_info && typeof state.network_info === "object") networkInfo = { ...state.network_info };
+    else if (!preserveMeta) networkInfo = {};
     if (state.gateway_ip && !networkInfo.gateway_ip) networkInfo.gateway_ip = state.gateway_ip;
     if (state.network_cidr && !networkInfo.subnet) networkInfo.subnet = state.network_cidr;
-    expectedFindings.clear();
-    if (Array.isArray(state.expected_findings)) {
-      state.expected_findings.forEach((key) => {
-        const cleaned = String(key || "").trim();
-        if (cleaned) expectedFindings.add(cleaned);
-      });
+    if (!preserveMeta || Array.isArray(state.expected_findings)) {
+      expectedFindings.clear();
+      if (Array.isArray(state.expected_findings)) {
+        state.expected_findings.forEach((key) => {
+          const cleaned = String(key || "").trim();
+          if (cleaned) expectedFindings.add(cleaned);
+        });
+      }
     }
-    latestScanComparison = state.scan_comparison && typeof state.scan_comparison === "object"
-      ? state.scan_comparison
-      : null;
-    selectedReportScanId = latestScan ? (latestScan.scan_id ?? latestScan.id ?? null) : null;
+    if (state.scan_comparison && typeof state.scan_comparison === "object") {
+      latestScanComparison = state.scan_comparison;
+    } else if (!preserveMeta) {
+      latestScanComparison = null;
+    }
+    const nextScanId = latestScan ? (latestScan.scan_id ?? latestScan.id ?? null) : null;
+    if (!preserveMeta || !selectedReportScanId || !scanHistory.some((entry) => scanKeyOf(entry) === String(selectedReportScanId))) {
+      selectedReportScanId = nextScanId;
+    }
     selectedReportData = null;
-    renderSharedCopy();
-    renderAll(state.radar_axes || {});
+    if (!preserveMeta) renderSharedCopy();
+    renderAll(latestRadarAxes);
   }
 
   function renderSharedCopy() {
@@ -532,12 +549,24 @@
     }
   }
 
+  function isReachableDevice(device) {
+    if (!device || device.host_up === false) return false;
+    const status = String(device.status || "").trim().toLowerCase();
+    if (status === "unreachable") return false;
+    const loss = number(device.packet_loss_pct ?? device.packet_loss);
+    return loss === null || loss < 100;
+  }
+
   function scanMaxLatency(scan) {
     if (!scan || typeof scan !== "object") return null;
+    if (scan === latestScan && latestSummary && latestSummary.max_latency_ms !== undefined) {
+      return number(latestSummary.max_latency_ms);
+    }
     const direct = number(scan.max_latency ?? scan.max_latency_ms);
     if (direct !== null) return direct;
     const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
     const maximums = scanDevices
+      .filter(isReachableDevice)
       .map((d) => number(d && (d.max_latency_ms ?? d.max_latency ?? d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
       .filter((v) => v !== null);
     return maximums.length ? Math.max(...maximums) : null;
@@ -565,22 +594,16 @@
       return;
     }
 
-    const latestKey = scanKeyOf(latestScan);
-    const latestIdx = scanHistory.findIndex((entry) => scanKeyOf(entry) === latestKey);
-    const prevEntry = latestIdx >= 0 && latestIdx + 1 < scanHistory.length
-      ? scanHistory[latestIdx + 1]
-      : (scanHistory.length > 1 ? scanHistory[1] : null);
+    const comp = latestScanComparison || {};
+    const hasPrev = Boolean(comp.has_previous);
 
-    // 1. Devices
-    const curDevices = devices.length;
-    const newDevicesCount = devices.filter((d) => d && d.is_new).length;
-    const prevDevices = prevEntry && Array.isArray(prevEntry.devices)
-      ? prevEntry.devices.length
-      : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_device_count) : null);
+    const curDevices = number(latestSummary.device_count) ?? devices.length;
+    const newDevicesCount = number(latestSummary.new_devices_count) ?? devices.filter((d) => d && d.is_new).length;
+    const devDelta = hasPrev ? number(comp.device_delta) : null;
     let devDeltaText = newDevicesCount > 0 ? `+${newDevicesCount} new` : "First scan";
     let devDeltaClass = newDevicesCount > 0 ? "delta-warn" : "";
-    if (prevDevices !== null) {
-      const diff = curDevices - Math.round(prevDevices);
+    if (devDelta !== null) {
+      const diff = Math.round(devDelta);
       if (newDevicesCount > 0) {
         devDeltaText = `${diff > 0 ? `+${diff}` : diff === 0 ? "0" : diff} (${newDevicesCount} new)`;
         devDeltaClass = "delta-warn";
@@ -594,15 +617,13 @@
     }
     renderMetricValueAndDelta("summary-device-count", "summary-device-delta", String(curDevices), "", devDeltaText, devDeltaClass);
 
-    // 2. Avg latency (whole ms)
-    const curAvgRaw = scanLatencyAverage(latestScan);
+    const curAvgRaw = number(comp.current_latency_ms) ?? scanLatencyAverage(latestScan);
     const curAvg = curAvgRaw === null ? null : Math.round(curAvgRaw);
-    const prevAvgRaw = prevEntry ? scanLatencyAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_latency_ms) : null);
-    const prevAvg = prevAvgRaw === null ? null : Math.round(prevAvgRaw);
-    let avgDeltaText = "First scan";
+    const latDelta = hasPrev ? number(comp.latency_delta_ms) : null;
+    let avgDeltaText = curAvg === null ? "No replies" : "First scan";
     let avgDeltaClass = "";
-    if (curAvg !== null && prevAvg !== null) {
-      const diff = curAvg - prevAvg;
+    if (latDelta !== null) {
+      const diff = Math.round(latDelta);
       if (diff > 0) {
         avgDeltaText = `▲ +${diff} ms`;
         avgDeltaClass = "delta-bad";
@@ -615,15 +636,13 @@
     }
     renderMetricValueAndDelta("summary-avg-latency", "summary-avg-delta", curAvg === null ? "—" : `${curAvg} ms`, "", avgDeltaText, avgDeltaClass);
 
-    // 3. Max latency (whole ms)
-    const curMaxRaw = scanMaxLatency(latestScan);
+    const curMaxRaw = number(comp.current_max_latency_ms) ?? scanMaxLatency(latestScan);
     const curMax = curMaxRaw === null ? null : Math.round(curMaxRaw);
-    const prevMaxRaw = prevEntry ? scanMaxLatency(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_max_latency_ms) : null);
-    const prevMax = prevMaxRaw === null ? null : Math.round(prevMaxRaw);
-    let maxDeltaText = "First scan";
+    const maxDelta = hasPrev ? number(comp.max_latency_delta_ms) : null;
+    let maxDeltaText = curMax === null ? "No replies" : "First scan";
     let maxDeltaClass = "";
-    if (curMax !== null && prevMax !== null) {
-      const diff = curMax - prevMax;
+    if (maxDelta !== null) {
+      const diff = Math.round(maxDelta);
       if (diff > 0) {
         maxDeltaText = `▲ +${diff} ms`;
         maxDeltaClass = "delta-bad";
@@ -636,13 +655,12 @@
     }
     renderMetricValueAndDelta("summary-max-latency", "summary-max-delta", curMax === null ? "—" : `${curMax} ms`, "", maxDeltaText, maxDeltaClass);
 
-    // 4. Packet loss
-    const curLoss = scanLossAverage(latestScan);
-    const prevLoss = prevEntry ? scanLossAverage(prevEntry) : (latestScanComparison && latestScanComparison.has_previous ? number(latestScanComparison.previous_loss_pct) : null);
-    let lossDeltaText = "First scan";
+    const curLoss = number(comp.current_loss_pct) ?? scanLossAverage(latestScan);
+    const lossDelta = hasPrev ? number(comp.loss_delta_pct) : null;
+    let lossDeltaText = curLoss === null ? "No replies" : "First scan";
     let lossDeltaClass = "";
-    if (curLoss !== null && prevLoss !== null) {
-      const diff = Number((curLoss - prevLoss).toFixed(1));
+    if (lossDelta !== null) {
+      const diff = Number(lossDelta.toFixed(1));
       if (diff > 0) {
         lossDeltaText = `▲ +${formatNumber(diff)}%`;
         lossDeltaClass = "delta-bad";
@@ -661,28 +679,24 @@
       ?? number(latestScan && latestScan.health_score);
   }
 
-  function scoreBand(score, factorScores = null) {
+  function scoreBand(score, explicitLabel = null, explicitTone = null) {
     const num = number(score);
     if (num === null) {
       return { label: "Not scanned", tone: "neutral", ringColor: "var(--track)", capped: false };
     }
-    let band;
-    if (num >= 90) band = { label: "Excellent", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
-    else if (num >= 75) band = { label: "Good", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
-    else if (num >= 50) band = { label: "Fair", tone: "warn", ringColor: "var(--warn-solid)", capped: false };
-    else band = { label: "Poor", tone: "bad", ringColor: "var(--bad-solid)", capped: false };
-
-    if (factorScores && typeof factorScores === "object") {
-      const vals = Object.values(factorScores).map(number).filter((v) => v !== null);
-      if (vals.some((v) => v < 50) && num >= 75) {
-        return { label: "Fair", tone: "warn", ringColor: "var(--warn-solid)", capped: true };
-      }
+    const toneColor = (t) => (t === "ok" ? "var(--ok-solid)" : t === "warn" ? "var(--warn-solid)" : "var(--bad-solid)");
+    if (explicitLabel && explicitTone) {
+      return {
+        label: String(explicitLabel),
+        tone: String(explicitTone),
+        ringColor: toneColor(String(explicitTone)),
+        capped: String(explicitLabel) === "Fair" && num >= 75,
+      };
     }
-    return band;
-  }
-
-  function scoreLabel(score, factorScores = null) {
-    return scoreBand(score, factorScores).label;
+    if (num >= 90) return { label: "Excellent", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
+    if (num >= 75) return { label: "Good", tone: "ok", ringColor: "var(--ok-solid)", capped: false };
+    if (num >= 50) return { label: "Fair", tone: "warn", ringColor: "var(--warn-solid)", capped: false };
+    return { label: "Poor", tone: "bad", ringColor: "var(--bad-solid)", capped: false };
   }
 
   function driverNavigationTarget(axisKey) {
@@ -691,41 +705,11 @@
     return "ping-test";
   }
 
-  function buildVerdictSentence(axes) {
-    const source = axes && typeof axes === "object" ? axes : latestRadarAxes;
-    const avgLat = scanLatencyAverage(latestScan);
-    const maxLat = scanMaxLatency(latestScan);
-    const avgLoss = scanLossAverage(latestScan);
-    const weak = AXES.map((axis) => ({
-      key: axis.key,
-      label: axis.label,
-      score: number(source[axis.key]),
-    }))
-      .filter((item) => item.score !== null && item.score < 75)
-      .sort((a, b) => a.score - b.score);
-
-    if (!weak.length) {
-      return "All connection and security checks look steady.";
+  function buildVerdictSentence(_axes) {
+    if (actionPlan.health && actionPlan.health.verdict) {
+      return String(actionPlan.health.verdict);
     }
-    const phraseFor = (item) => {
-      if (item.key === "speed") {
-        return avgLat !== null ? `Slow replies (${Math.round(avgLat)} ms)` : "Slow device replies";
-      }
-      if (item.key === "stability") {
-        return maxLat !== null ? `Latency spikes (up to ${Math.round(maxLat)} ms)` : "Unsteady reply spikes";
-      }
-      if (item.key === "packet_loss") {
-        return avgLoss !== null ? `Dropped checks (${formatNumber(avgLoss)}% loss)` : "Packet loss";
-      }
-      if (item.key === "device_health") return "Unreachable or slow devices";
-      return "Open ports or unfamiliar devices";
-    };
-    const primary = phraseFor(weak[0]);
-    if (weak.length === 1) {
-      return `${primary} ${weak[0].key === "security" || weak[0].key === "device_health" ? "need review" : "are the main problem"}. Everything else looks fine.`;
-    }
-    const secondary = phraseFor(weak[1]).toLowerCase();
-    return `${primary} and ${secondary} are the main issues.`;
+    return "All connection and security checks look steady.";
   }
 
   function renderScore(axes) {
@@ -755,22 +739,28 @@
     scoreCard.classList.remove("is-empty");
     const target = Math.round(clamp(score, 0, 100));
     const axesSource = axes && typeof axes === "object" ? axes : latestRadarAxes;
-    const band = scoreBand(target, axesSource);
+    const band = scoreBand(
+      target,
+      (actionPlan.health && actionPlan.health.label) || (latestScan && latestScan.health_label),
+      (actionPlan.health && actionPlan.health.tone) || (latestScan && latestScan.health_tone),
+    );
     scoreCard.dataset.scoreTone = band.tone;
     if (scoreBox) scoreBox.setAttribute("aria-label", `Network health score ${target} out of 100, ${band.label}`);
     setText("health-label", band.label);
 
     let scoreDelta = null;
-    const latestKey = scanKeyOf(latestScan);
-    const currentIdx = scanHistory.findIndex((entry) => scanKeyOf(entry) === latestKey);
-    const prevEntry = currentIdx >= 0 && currentIdx + 1 < scanHistory.length
-      ? scanHistory[currentIdx + 1]
-      : (scanHistory.length > 1 ? scanHistory[1] : null);
-    const prevScoreVal = prevEntry ? number(prevEntry.health_score) : null;
-    if (prevScoreVal !== null) {
-      scoreDelta = target - Math.round(clamp(prevScoreVal, 0, 100));
-    } else if (latestScanComparison && latestScanComparison.has_previous && latestScanComparison.score_delta !== null) {
+    if (latestScanComparison && latestScanComparison.has_previous && latestScanComparison.score_delta !== null) {
       scoreDelta = Math.round(Number(latestScanComparison.score_delta));
+    } else {
+      const latestKey = scanKeyOf(latestScan);
+      const currentIdx = scanHistory.findIndex((entry) => scanKeyOf(entry) === latestKey);
+      const prevEntry = currentIdx >= 0 && currentIdx + 1 < scanHistory.length
+        ? scanHistory[currentIdx + 1]
+        : (scanHistory.length > 1 ? scanHistory[1] : null);
+      const prevScoreVal = prevEntry ? number(prevEntry.health_score) : null;
+      if (prevScoreVal !== null) {
+        scoreDelta = target - Math.round(clamp(prevScoreVal, 0, 100));
+      }
     }
 
     if (deltaChip) {
@@ -893,11 +883,19 @@
     if (rootCauseNode) {
       const failing = entries.filter((item) => item.status !== "Ready");
       if (failing.length >= 2) {
+        const wanFails = failing.filter((item) => item.cause === "wan").length;
+        const dnsFails = failing.filter((item) => item.cause === "dns").length;
         const latencyFails = failing.filter((item) => item.cause === "latency").length;
         const lossFails = failing.filter((item) => item.cause === "loss").length;
         const offlineFails = failing.filter((item) => item.cause === "offline").length;
         const total = entries.length;
-        if (latencyFails >= 2) {
+        if (wanFails >= 2) {
+          rootCauseNode.textContent = "No internet connection (LAN only) blocks online activities.";
+          rootCauseNode.hidden = false;
+        } else if (dnsFails >= 2) {
+          rootCauseNode.textContent = "DNS resolution failed; websites are unreachable by name.";
+          rootCauseNode.hidden = false;
+        } else if (latencyFails >= 2) {
           rootCauseNode.textContent = `Slow replies affect ${latencyFails} of ${total} activities.`;
           rootCauseNode.hidden = false;
         } else if (lossFails >= 2) {
@@ -1036,14 +1034,7 @@
     const scanId = item && item.scan_id;
     const matched = scanHistory.find((entry) => entry && entry.scan_id === scanId)
       || (latestScan && latestScan.scan_id === scanId ? latestScan : null);
-    if (!matched) return null;
-    const direct = number(matched.avg_latency ?? matched.avg_latency_ms);
-    if (direct !== null) return direct;
-    const scanDevices = Array.isArray(matched.devices) ? matched.devices : [];
-    const lats = scanDevices
-      .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
-      .filter((v) => v !== null);
-    return lats.length ? lats.reduce((s, v) => s + v, 0) / lats.length : null;
+    return matched ? scanLatencyAverage(matched) : null;
   }
 
   function renderTrend() {
@@ -1068,15 +1059,9 @@
       ? points.some((p) => p.scan_id === currentScanId)
       : (points.length && points[points.length - 1].score === current);
     if (current !== null && (!points.length || !alreadyPresent)) {
-      const latestLats = devices
-        .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
-        .filter((v) => v !== null);
-      const currentLatency = latestScan
-        ? (number(latestScan.avg_latency ?? latestScan.avg_latency_ms) ?? (latestLats.length ? latestLats.reduce((s, v) => s + v, 0) / latestLats.length : null))
-        : null;
       points.push({
         score: current,
-        latency: currentLatency,
+        latency: scanLatencyAverage(latestScan),
         timestamp: (latestScan && (latestScan.timestamp || latestScan.started_at)) || "",
         scan_id: latestScan && latestScan.scan_id,
       });
@@ -1829,10 +1814,18 @@
       list.append(msg);
       return;
     }
-    const items = ports.map((port) => ({
-      port,
-      ...(PORT_DETAILS[port] || { service: "Open service", risk: "Info" }),
-    })).sort((a, b) => riskRank(a.risk) - riskRank(b.risk) || a.port - b.port);
+    const items = ports.map((port) => {
+      const devDetail = Array.isArray(device.open_port_details)
+        ? device.open_port_details.find((entry) => number(entry && entry.port) === port)
+        : null;
+      const findingDetail = !devDetail
+        ? backendSecurityFindings.find((entry) => entry && entry.kind === "port" && entry.ip_address === ip && number(entry.port) === port)
+        : null;
+      const service = (devDetail && devDetail.service)
+        || (findingDetail && findingDetail.title ? String(findingDetail.title).replace(/\s+open\s+on\s+.+$/i, "") : "Open service");
+      const risk = (devDetail && devDetail.risk) || (findingDetail && findingDetail.severity) || "Info";
+      return { port, service, risk };
+    }).sort((a, b) => riskRank(a.risk) - riskRank(b.risk) || a.port - b.port);
     const hasConcern = items.some((item) => item.risk === "High" || item.risk === "Medium");
     setPill(statePill, `${items.length} open`, hasConcern ? "warn" : "neutral");
     items.forEach((item) => {
@@ -1937,34 +1930,12 @@
     try {
       const result = await getBridge().rename_device(rawMac, nickname);
       if (!result || result.status !== "saved") throw new Error(result && result.message || "Could not save nickname.");
-      nicknames = result.nicknames || nicknames;
       const canonicalMac = String(result.mac_address || rawMac).trim().toUpperCase().replace(/-/g, ":");
       const updatedNickname = typeof result.nickname === "string" ? result.nickname : nickname;
-      device.mac_address = canonicalMac;
-      device.nickname = updatedNickname;
-      if (result.latest_scan && typeof result.latest_scan === "object") {
-        latestScan = result.latest_scan;
-        devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : devices;
-      } else if (Array.isArray(result.devices)) {
-        devices = result.devices.slice();
-        if (latestScan) latestScan.devices = devices;
-      } else {
-        devices.forEach((item) => {
-          if (String(item.mac_address || "").trim().toUpperCase().replace(/-/g, ":") === canonicalMac) {
-            item.mac_address = canonicalMac;
-            item.nickname = updatedNickname;
-          }
-        });
-      }
-      if (result.action_plan && typeof result.action_plan === "object") actionPlan = result.action_plan;
-      if (Array.isArray(result.insights)) insights = result.insights;
       inspectedDeviceKey = canonicalMac;
-      renderDevices();
-      populateDeviceSelect("live-watch-target", "Select a scanned device", true);
-      populateDeviceSelect("security-device", "Choose a device");
-      renderSecurity();
-      renderInsights();
-      renderReports();
+      updateState(result, { preserveMeta: true });
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
       status.textContent = updatedNickname ? "Saved." : "Nickname cleared.";
     } catch (error) {
       status.textContent = error.message || "Could not save nickname.";
@@ -2006,38 +1977,9 @@
     try {
       const result = await getBridge().rename_device(savedMac, nickname);
       if (!result || result.status !== "saved") throw new Error(result && result.message || "The device name could not be saved.");
-      nicknames = result.nicknames || nicknames;
       const canonicalMac = String(result.mac_address || savedMac).trim().toUpperCase().replace(/-/g, ":");
-      const updatedNickname = typeof result.nickname === "string" ? result.nickname : nickname;
-      pendingNicknameDevice.mac_address = canonicalMac;
-      pendingNicknameDevice.nickname = updatedNickname;
-      if (result.latest_scan && typeof result.latest_scan === "object") {
-        latestScan = result.latest_scan;
-        devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : devices;
-      } else if (Array.isArray(result.devices)) {
-        devices = result.devices.slice();
-        if (latestScan) latestScan.devices = devices;
-      } else {
-        devices.forEach((item) => {
-          if (String(item.mac_address || "").trim().toUpperCase().replace(/-/g, ":") === canonicalMac) {
-            item.mac_address = canonicalMac;
-            item.nickname = updatedNickname;
-          }
-        });
-      }
-      if (result.action_plan && typeof result.action_plan === "object") {
-        actionPlan = result.action_plan;
-      }
-      if (Array.isArray(result.insights)) {
-        insights = result.insights;
-      }
       document.getElementById("nickname-modal").close();
-      renderDevices();
-      populateDeviceSelect("live-watch-target", "Select a scanned device", true);
-      populateDeviceSelect("security-device", "Choose a device");
-      renderSecurity();
-      renderInsights();
-      renderReports();
+      updateState(result, { preserveMeta: true });
       const restoredRow = Array.from(document.querySelectorAll("#device-rows tr[data-mac]"))
         .find((row) => String(row.dataset.mac || "").toUpperCase() === canonicalMac);
       if (restoredRow) restoredRow.focus();
@@ -2106,10 +2048,14 @@
 
   function scanLatencyAverage(scan) {
     if (!scan || typeof scan !== "object") return null;
+    if (scan === latestScan && latestSummary && latestSummary.avg_latency_ms !== undefined) {
+      return number(latestSummary.avg_latency_ms);
+    }
     const direct = number(scan.avg_latency ?? scan.avg_latency_ms);
     if (direct !== null) return direct;
     const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
     const latencies = scanDevices
+      .filter(isReachableDevice)
       .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
       .filter((v) => v !== null);
     return latencies.length
@@ -2119,22 +2065,30 @@
 
   function scanLossAverage(scan) {
     if (!scan || typeof scan !== "object") return null;
+    if (scan === latestScan && latestSummary && latestSummary.packet_loss_pct !== undefined) {
+      return number(latestSummary.packet_loss_pct);
+    }
     const direct = number(scan.packet_loss ?? scan.packet_loss_pct);
     if (direct !== null) return direct;
     const scanDevices = Array.isArray(scan.devices) ? scan.devices : [];
     const losses = scanDevices
-      .map((d) => number(d && (d.packet_loss_pct ?? d.packet_loss)))
-      .filter((v) => v !== null);
+      .map((d) => {
+        if (!isReachableDevice(d)) return 100;
+        return number(d && (d.packet_loss_pct ?? d.packet_loss)) ?? 0;
+      });
     return losses.length
       ? losses.reduce((sum, value) => sum + value, 0) / losses.length
       : null;
   }
 
   function countRiskyDevices(list) {
+    if (list === devices && latestSummary && latestSummary.risk_count !== undefined) {
+      return number(latestSummary.risk_count) ?? 0;
+    }
     return (Array.isArray(list) ? list : []).filter((device) => {
       const status = String(device.status || "").toLowerCase();
-      const ports = normalizePorts(device.open_ports);
-      const hasRiskyPort = ports.some((port) => PORT_DETAILS[port] && PORT_DETAILS[port].risk !== "Info");
+      const details = Array.isArray(device.open_port_details) ? device.open_port_details : [];
+      const hasRiskyPort = details.some((item) => item && item.risk && item.risk !== "Info");
       return status === "slow" || status === "unreachable" || hasRiskyPort;
     }).length;
   }
@@ -2187,6 +2141,13 @@
     const localActions = scan === latestScan && Array.isArray(actionPlan.top_actions)
       ? actionPlan.top_actions
       : [];
+    const healthObj = scan === latestScan && actionPlan.health && typeof actionPlan.health === "object"
+      ? actionPlan.health
+      : {
+          score: currentScore,
+          label: scan.health_label || undefined,
+          tone: scan.health_tone || undefined,
+        };
     return {
       status: "ok",
       scan,
@@ -2194,10 +2155,12 @@
         device_count: scanDevices.length,
         average_latency_ms: currentLat,
         average_packet_loss: currentLoss,
-        risk_count: countRiskyDevices(scanDevices),
+        risk_count: scan === latestScan && latestSummary.risk_count !== undefined
+          ? number(latestSummary.risk_count)
+          : countRiskyDevices(scanDevices),
       },
       action_plan: {
-        health: { score: currentScore },
+        health: healthObj,
         top_actions: localActions,
       },
       comparison: {
@@ -2290,7 +2253,7 @@
       timestamp.textContent = formatCompactDate(entry.timestamp || entry.started_at);
 
       const rawScore = number(entry.health_score) ?? (entry === latestScan ? scoreValue() : null);
-      const band = scoreBand(rawScore, entry === latestScan ? latestRadarAxes : null);
+      const band = scoreBand(rawScore, entry.health_label || null, entry.health_tone || null);
       const scoreSpan = document.createElement("span");
       scoreSpan.className = "history-score";
       const scoreDot = document.createElement("span");
@@ -2370,8 +2333,12 @@
         nameCell.dataset.tooltip = String(dev.ip_address);
       }
 
-      const avgVal = number(dev && (dev.avg_latency_ms ?? dev.avg_latency ?? dev.latency_ms));
-      const maxVal = number(dev && (dev.max_latency_ms ?? dev.max_latency)) ?? avgVal;
+      const avgVal = isReachableDevice(dev)
+        ? number(dev && (dev.avg_latency_ms ?? dev.avg_latency ?? dev.latency_ms))
+        : null;
+      const maxVal = isReachableDevice(dev)
+        ? (number(dev && (dev.max_latency_ms ?? dev.max_latency)) ?? avgVal)
+        : null;
       const lossVal = number(dev && (dev.packet_loss_pct ?? dev.packet_loss));
 
       const avgCell = document.createElement("td");
@@ -2434,7 +2401,11 @@
       }
     } else {
       const clamped = Math.round(clamp(rawScore, 0, 100));
-      const band = scoreBand(clamped, isLatest ? latestRadarAxes : null);
+      const band = scoreBand(
+        clamped,
+        (plan.health && plan.health.label) || scan.health_label || null,
+        (plan.health && plan.health.tone) || scan.health_tone || null,
+      );
       const reportLabel = String((plan.health && plan.health.label) || band.label);
       const reportTone = String((plan.health && plan.health.tone) || band.tone);
       const ringColor = reportTone === "ok"
@@ -2454,8 +2425,8 @@
     }
 
     const deviceCount = number(stats.device_count) ?? scanDevices.length;
-    const avgLat = number(stats.average_latency_ms) ?? scanLatencyAverage(scan);
-    const avgLoss = number(stats.average_packet_loss) ?? scanLossAverage(scan);
+    const avgLat = stats.average_latency_ms === null ? null : (number(stats.average_latency_ms) ?? scanLatencyAverage(scan));
+    const avgLoss = stats.average_packet_loss === null ? null : (number(stats.average_packet_loss) ?? scanLossAverage(scan));
     const riskCount = number(stats.risk_count) ?? countRiskyDevices(scanDevices);
     setText("report-device-count", String(deviceCount));
     setText("report-avg-latency", avgLat === null ? "—" : `${Math.round(avgLat)} ms`);
@@ -2589,78 +2560,40 @@
   }
 
   function buildSecurityFindings() {
-    const select = document.getElementById("security-device");
-    const selected = select ? select.value : "";
-    const saved = devices.filter((device) => Array.isArray(device.open_ports) && device.open_ports.length);
-    let portResult = null;
-    if (selected && securityResults.has(selected)) {
-      portResult = { ip: selected, name: deviceName(selected), ports: securityResults.get(selected) };
-    } else if (selected) {
-      const matched = saved.find((device) => device.ip_address === selected);
-      if (matched) {
-        portResult = { ip: matched.ip_address, name: resolveDeviceName(matched), ports: matched.open_ports };
-      }
-    } else if (saved.length) {
-      const firstIp = String(saved[0].ip_address || "");
-      if (select && firstIp && Array.from(select.options).some((option) => option.value === firstIp)) {
-        select.value = firstIp;
-      }
-      portResult = { ip: firstIp, name: resolveDeviceName(saved[0]), ports: saved[0].open_ports };
-    }
+    const source = Array.isArray(actionPlan.security_findings) && actionPlan.security_findings.length
+      ? actionPlan.security_findings
+      : backendSecurityFindings;
 
     const findings = [];
     const seenKeys = new Set();
 
-    if (portResult) {
-      normalizePorts(portResult.ports).forEach((port) => {
-        const meta = PORT_DETAILS[port] || {
-          service: "Open service",
-          risk: "Info",
-          meaning: "A service is accepting connections on this port. Its purpose depends on the device and its settings.",
-          fix: "Check the device's settings if you don't recognize this service. Disable it if you don't need it.",
-        };
-        const dedupeKey = `port:${portResult.ip}:${port}`;
-        seenKeys.add(dedupeKey);
-        const sev = meta.risk === "High" ? "High" : meta.risk === "Medium" ? "Medium" : "Info";
-        findings.push({
-          key: dedupeKey,
-          kind: "port",
-          ip: portResult.ip,
-          port,
-          severity: sev,
-          problem: `${meta.service} open on port ${port}`,
-          context: `${portResult.name} · ${portResult.ip}`,
-          meaning: meta.meaning,
-          fixSummary: meta.fix,
-          steps: splitFixSteps(meta.fix),
-          expected: expectedFindings.has(dedupeKey),
-        });
-      });
-    }
-
-    const recommendations = Array.isArray(actionPlan.recommendations) ? actionPlan.recommendations : [];
-    recommendations.forEach((rec) => {
-      if (!rec || typeof rec !== "object") return;
-      const rawSev = String(rec.severity || "Info");
+    (Array.isArray(source) ? source : []).forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const key = String(item.key || "").trim();
+      if (!key || seenKeys.has(key)) return;
+      seenKeys.add(key);
+      const rawSev = String(item.severity || "Info");
       const severity = rawSev.toLowerCase() === "high" ? "High" : rawSev.toLowerCase() === "medium" ? "Medium" : "Info";
-      const ip = String(rec.ip_address || "").trim();
-      const problemText = scrubUnknownDeviceNames(rec.title || "Network advisory", devices);
-      const dedupeKey = `rec:${rec.title || ""}:${ip}`;
-      if (seenKeys.has(dedupeKey)) return;
-      seenKeys.add(dedupeKey);
-      const fixText = scrubUnknownDeviceNames(rec.fix_step || "Review device settings and re-run scan.", devices);
+      const ip = String(item.ip_address || "").trim();
+      const problemText = scrubUnknownDeviceNames(item.problem || item.title || "Network advisory", devices);
+      const fixText = scrubUnknownDeviceNames(item.fix_step || "Review device settings and re-run scan.", devices);
+      const steps = Array.isArray(item.steps) && item.steps.length
+        ? item.steps.map((s) => scrubUnknownDeviceNames(s, devices))
+        : splitFixSteps(fixText);
+      const isExpected = Boolean(item.expected) || expectedFindings.has(key);
       findings.push({
-        key: dedupeKey,
-        kind: "recommendation",
+        key,
+        kind: String(item.kind || (item.port ? "port" : "recommendation")),
         ip,
-        port: null,
+        mac: String(item.mac_address || ""),
+        port: number(item.port),
         severity,
         problem: problemText,
-        context: ip ? `${deviceName(ip)} · ${ip}` : "Local network",
-        meaning: scrubUnknownDeviceNames(rec.explanation || "Detected during your latest network scan.", devices),
+        context: String(item.context || (ip ? `${deviceName(ip)} · ${ip}` : "Local network")),
+        meaning: scrubUnknownDeviceNames(item.meaning || item.explanation || "Detected during your latest network scan.", devices),
         fixSummary: fixText,
-        steps: splitFixSteps(fixText),
-        expected: expectedFindings.has(dedupeKey),
+        steps,
+        expected: isExpected,
       });
     });
 
@@ -2735,16 +2668,10 @@
         try {
           const result = await getBridge().rename_device(rawMac, nextName);
           if (!result || result.status !== "saved") throw new Error(result && result.message || "Could not save nickname.");
-          nicknames = result.nicknames || nicknames;
-          device.nickname = typeof result.nickname === "string" ? result.nickname : nextName;
-          device.display_name = resolveDeviceName(device);
+          const savedLabel = typeof result.nickname === "string" ? result.nickname : nextName;
           trustedDevices.add(key);
-          renderDevices();
-          populateDeviceSelect("live-watch-target", "Select a scanned device", true);
-          populateDeviceSelect("security-device", "Choose a device");
-          renderSecurity();
-          renderReports();
-          showHudToast(device.nickname ? `Named "${device.nickname}"` : "Device name cleared");
+          updateState(result, { preserveMeta: true });
+          showHudToast(savedLabel ? `Named "${savedLabel}"` : "Device name cleared");
         } catch (err) {
           showHudToast(err.message || "Could not save name", true);
         } finally {
@@ -3010,13 +2937,17 @@
       if (!result || result.status !== "ok") {
         throw new Error(result && result.message || "Could not update finding status.");
       }
-      expectedFindings.clear();
-      if (Array.isArray(result.expected_findings)) {
-        result.expected_findings.forEach((key) => expectedFindings.add(String(key)));
-      } else if (nextExpected) {
-        expectedFindings.add(finding.key);
+      if (result.state && typeof result.state === "object") {
+        updateState(result.state, { preserveMeta: true });
+      } else {
+        expectedFindings.clear();
+        if (Array.isArray(result.expected_findings)) {
+          result.expected_findings.forEach((key) => expectedFindings.add(String(key)));
+        } else if (nextExpected) {
+          expectedFindings.add(finding.key);
+        }
+        renderSecurity();
       }
-      renderSecurity();
       showHudToast(nextExpected ? "Marked finding as expected" : "Restored finding to active list");
     } catch (error) {
       if (btn) btn.disabled = false;
@@ -3039,19 +2970,19 @@
       if (!result || result.status !== "ok") {
         throw new Error(result && result.message || "Port re-check failed.");
       }
+      if (securityResults.has(finding.ip)) {
+        securityResults.set(
+          finding.ip,
+          Array.isArray(result.open_ports)
+            ? normalizePorts(result.open_ports)
+            : normalizePorts(securityResults.get(finding.ip)).filter((p) => result.is_open || p !== finding.port),
+        );
+      }
+      if (result.state && typeof result.state === "object") {
+        updateState(result.state, { preserveMeta: true });
+      }
       if (!result.is_open) {
-        devices.forEach((dev) => {
-          if (dev.ip_address === finding.ip) {
-            dev.open_ports = normalizePorts(dev.open_ports).filter((p) => p !== finding.port);
-          }
-        });
-        if (securityResults.has(finding.ip)) {
-          securityResults.set(
-            finding.ip,
-            normalizePorts(securityResults.get(finding.ip)).filter((p) => p !== finding.port),
-          );
-        }
-        renderSecurity();
+        if (!result.state) renderSecurity();
         const activeInspected = inspectedDevice();
         if (activeInspected) renderDeviceInspector(activeInspected);
         showHudToast(`Port ${finding.port} on ${finding.ip} is now closed`);
@@ -3186,56 +3117,7 @@
   function handleScanComplete(payload) {
     setScanRunning(false);
     if (payload.latest_scan) {
-      latestScan = payload.latest_scan;
-      devices = Array.isArray(latestScan.devices) ? latestScan.devices.slice() : [];
-      if (Array.isArray(payload.history) && payload.history.length) {
-        scanHistory = payload.history.slice();
-      } else {
-        const key = latestScan.scan_id ?? latestScan.id;
-        scanHistory = [
-          latestScan,
-          ...scanHistory.filter((item) => (item.scan_id ?? item.id) !== key),
-        ].slice(0, 20);
-      }
-      actionPlan = payload.action_plan || {};
-      if (payload.nicknames) nicknames = payload.nicknames;
-      if (Array.isArray(payload.insights)) insights = payload.insights;
-      if (payload.radar_details && typeof payload.radar_details === "object") {
-        radarDetails = payload.radar_details;
-      }
-      if (payload.network_info && typeof payload.network_info === "object") {
-        networkInfo = payload.network_info;
-      }
-      if (Array.isArray(payload.expected_findings)) {
-        expectedFindings.clear();
-        payload.expected_findings.forEach((key) => {
-          const cleaned = String(key || "").trim();
-          if (cleaned) expectedFindings.add(cleaned);
-        });
-      }
-      latestScanComparison = payload.scan_comparison && typeof payload.scan_comparison === "object"
-        ? payload.scan_comparison
-        : null;
-      selectedReportScanId = scanKeyOf(latestScan) || null;
-      selectedReportData = null;
-      const score = (actionPlan.health && actionPlan.health.score) ?? latestScan.health_score;
-      const id = payload.scan_id || latestScan.scan_id;
-      if (Array.isArray(payload.trend_points) && payload.trend_points.length) {
-        trendPoints = payload.trend_points.slice();
-      } else if (score !== undefined && !trendPoints.some((item) => item.scan_id === id)) {
-        const directAvgLat = number(latestScan.avg_latency ?? latestScan.avg_latency_ms);
-        const deviceLats = devices
-          .map((d) => number(d && (d.avg_latency_ms ?? d.avg_latency ?? d.latency_ms)))
-          .filter((v) => v !== null);
-        const avgLat = directAvgLat ?? (deviceLats.length ? deviceLats.reduce((s, v) => s + v, 0) / deviceLats.length : null);
-        trendPoints.push({
-          scan_id: id,
-          timestamp: latestScan.timestamp || latestScan.started_at,
-          score,
-          avg_latency: avgLat,
-        });
-      }
-      renderAll(payload.radar_axes || {});
+      updateState(payload, { preserveMeta: true });
     }
     const cancelled = Boolean(payload.cancelled);
     setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
@@ -3306,6 +3188,9 @@
       });
     });
     setResultPanel(result.explanation || "Connection check complete.", result.recommended_actions || [], result.verdict_title);
+    if (result.state && typeof result.state === "object") {
+      updateState(result.state, { preserveMeta: true });
+    }
     const scoreBtn = document.getElementById("score-troubleshoot-button");
     const dashBtn = document.getElementById("dashboard-check-button");
     if (scoreBtn) scoreBtn.disabled = false;
@@ -3765,16 +3650,21 @@
     if (!alert) return;
     const activePage = document.querySelector("[data-page]:not([hidden])")?.dataset.page || "dashboard";
     const showOnPage = activePage === "dashboard" || activePage === "ping-test";
-    const latency = devices.map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms)).filter((v) => v !== null);
-    const loss = devices.map((device) => number(device.packet_loss_pct ?? device.packet_loss)).filter((v) => v !== null);
+    const reachable = devices.filter(isReachableDevice);
+    const latency = reachable.map((device) => number(device.avg_latency_ms ?? device.avg_latency ?? device.latency_ms)).filter((v) => v !== null);
+    const loss = reachable.map((device) => number(device.packet_loss_pct ?? device.packet_loss)).filter((v) => v !== null);
     const maxLatency = latency.length ? Math.max(...latency) : 0;
     const maxLoss = loss.length ? Math.max(...loss) : 0;
-    if (!showOnPage || !latestScan || (maxLatency < 80 && maxLoss < 5)) {
+    const wanDown = latestWanStatus && latestWanStatus.internet_reachable === false;
+    if (!showOnPage || !latestScan || (!wanDown && maxLatency < 80 && maxLoss < 5)) {
       alert.hidden = true;
       return;
     }
     alert.hidden = false;
-    if (maxLoss >= 5) {
+    if (wanDown) {
+      setText("network-alert-title", "Router reachable, but no internet connection");
+      setText("network-alert-message", "Your local devices responded, but internet probes could not reach the web.");
+    } else if (maxLoss >= 5) {
       setText("network-alert-title", "Packet loss detected");
       setText("network-alert-message", `Some network checks did not get a response. Loss reached ${formatNumber(maxLoss)}%.`);
     } else {
@@ -4178,10 +4068,17 @@
       if (inspectorPendingPortIp && ip && inspectorPendingPortIp === ip) {
         inspectorPendingPortIp = "";
       }
-      if (pendingPortScan && ip && pendingPortScan !== ip) return;
-      pendingPortScan = null;
+      if (pendingPortScan && ip && pendingPortScan === ip) {
+        pendingPortScan = null;
+      } else if (pendingPortScan && ip && pendingPortScan !== ip && !result.state) {
+        return;
+      }
       securityResults.set(ip, normalizePorts(result.open_ports));
-      renderSecurity();
+      if (result.state && typeof result.state === "object") {
+        updateState(result.state, { preserveMeta: true });
+      } else {
+        renderSecurity();
+      }
       const activeInspected = inspectedDevice();
       if (activeInspected) renderDeviceInspector(activeInspected);
     });

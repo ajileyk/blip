@@ -9,9 +9,11 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
+import uuid
 
 
 _MAC_RE = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
+_UNSET = object()
 
 
 class DatabaseManager:
@@ -49,7 +51,10 @@ class DatabaseManager:
                     network TEXT,
                     health_score INTEGER,
                     avg_latency REAL,
-                    packet_loss REAL
+                    packet_loss REAL,
+                    wan_reachable INTEGER,
+                    dns_resolved INTEGER,
+                    fault_layer TEXT
                 );
                 CREATE TABLE IF NOT EXISTS devices (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,6 +101,9 @@ class DatabaseManager:
                 "health_score": "INTEGER",
                 "avg_latency": "REAL",
                 "packet_loss": "REAL",
+                "wan_reachable": "INTEGER",
+                "dns_resolved": "INTEGER",
+                "fault_layer": "TEXT",
             },
             "devices": {
                 "hostname": "TEXT DEFAULT 'Unknown'",
@@ -162,17 +170,25 @@ class DatabaseManager:
         health_score: int | None = None,
         avg_latency: float | None = None,
         packet_loss: float | None = None,
+        wan_reachable: bool | None = None,
+        dns_resolved: bool | None = None,
+        fault_layer: str | None = None,
     ) -> int:
         """Persist a scan session and its device rows, returning the SQLite ID."""
         self.initialize()
-        identifier = scan_id or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        identifier = scan_id or (
+            f"{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S_%f')}_{uuid.uuid4().hex[:6]}"
+        )
         timestamp = datetime.now(timezone.utc).isoformat()
+        wan_col = None if wan_reachable is None else int(bool(wan_reachable))
+        dns_col = None if dns_resolved is None else int(bool(dns_resolved))
+        fault_col = str(fault_layer) if fault_layer else None
         with self._session() as connection:
             cursor = connection.execute(
                 "INSERT INTO scans "
                 "(scan_id, timestamp, subnet, duration_sec, started_at, network, "
-                "health_score, avg_latency, packet_loss) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "health_score, avg_latency, packet_loss, wan_reachable, dns_resolved, fault_layer) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     identifier,
                     timestamp,
@@ -183,12 +199,26 @@ class DatabaseManager:
                     health_score,
                     avg_latency,
                     packet_loss,
+                    wan_col,
+                    dns_col,
+                    fault_col,
                 ),
             )
             row_id = int(cursor.lastrowid)
             for device in devices:
                 raw_mac = str(device.get("mac_address") or "")
                 normalized_mac = self.normalize_mac(raw_mac) or (raw_mac.strip() or "Unknown")
+                loss_raw = device.get("packet_loss_pct", device.get("packet_loss", 0))
+                loss_val = float(loss_raw) if loss_raw is not None else 0.0
+                status_text = str(device.get("status", "Unreachable"))
+                unreachable = (
+                    device.get("host_up") is False
+                    or status_text.strip().lower() == "unreachable"
+                    or loss_val >= 100.0
+                )
+                avg_val = None if unreachable else device.get("avg_latency_ms", device.get("latency_ms"))
+                max_val = None if unreachable else device.get("max_latency_ms")
+                lat_val = None if unreachable else device.get("latency_ms", device.get("avg_latency_ms"))
                 connection.execute(
                     """
                     INSERT INTO devices
@@ -201,12 +231,12 @@ class DatabaseManager:
                         str(device.get("ip_address", "")),
                         str(device.get("hostname", "Unknown")),
                         normalized_mac,
-                        device.get("avg_latency_ms", device.get("latency_ms")),
-                        device.get("max_latency_ms"),
-                        device.get("packet_loss_pct", device.get("packet_loss", 0)),
-                        str(device.get("status", "Unreachable")),
+                        avg_val,
+                        max_val,
+                        100.0 if unreachable else loss_val,
+                        status_text,
                         json.dumps(device.get("open_ports", [])),
-                        device.get("latency_ms", device.get("avg_latency_ms")),
+                        lat_val,
                         str(device.get("vendor") or "Unknown Vendor"),
                         str(device.get("device_role") or "Local Device"),
                         int(bool(device.get("is_new", False))),
@@ -244,9 +274,22 @@ class DatabaseManager:
             rows = [dict(device) for device in devices]
             for row in rows:
                 try:
-                    row["open_ports"] = json.loads(row.get("open_ports") or "[]")
+                    raw_ports = json.loads(row.get("open_ports") or "[]")
                 except json.JSONDecodeError:
-                    row["open_ports"] = []
+                    raw_ports = []
+                row["open_ports"] = sorted(
+                    {
+                        int(p)
+                        for p in (raw_ports if isinstance(raw_ports, list) else [])
+                        if isinstance(p, (int, float, str))
+                        and str(p).strip().isdigit()
+                        and 0 < int(p) <= 65535
+                    }
+                )
+                if str(row.get("status") or "").strip().lower() == "unreachable":
+                    row["avg_latency"] = None
+                    row["max_latency"] = None
+                    row["latency_ms"] = None
                 norm_mac = self.normalize_mac(row.get("mac_address"))
                 if norm_mac:
                     row["mac_address"] = norm_mac
@@ -254,6 +297,12 @@ class DatabaseManager:
                 else:
                     row["nickname"] = ""
             item = dict(scan)
+            item["wan_reachable"] = (
+                None if item.get("wan_reachable") is None else bool(item["wan_reachable"])
+            )
+            item["dns_resolved"] = (
+                None if item.get("dns_resolved") is None else bool(item["dns_resolved"])
+            )
             item["devices"] = rows
             result.append(item)
         return result
@@ -365,6 +414,106 @@ class DatabaseManager:
                     (mac, vendor, timestamp, timestamp),
                 )
 
+    def update_device_open_ports(
+        self,
+        ip_address: str,
+        open_ports: Iterable[int],
+        scan_id: str | int | None = None,
+    ) -> bool:
+        """Persist open_ports on matching device rows for the target or latest scan."""
+        cleaned_ip = str(ip_address or "").strip()
+        if not cleaned_ip:
+            return False
+        self.initialize()
+        cleaned_ports = sorted(
+            {
+                int(p)
+                for p in open_ports
+                if isinstance(p, int) and not isinstance(p, bool) and 0 < p <= 65535
+            }
+        )
+        encoded = json.dumps(cleaned_ports)
+        with self._session() as connection:
+            target_row_id: int | None = None
+            if scan_id is not None and str(scan_id).strip():
+                identifier = str(scan_id).strip()
+                row = connection.execute(
+                    "SELECT id FROM scans WHERE scan_id = ? ORDER BY id DESC LIMIT 1",
+                    (identifier,),
+                ).fetchone()
+                if row is None and identifier.isdigit():
+                    row = connection.execute(
+                        "SELECT id FROM scans WHERE id = ? LIMIT 1",
+                        (int(identifier),),
+                    ).fetchone()
+                if row is not None:
+                    target_row_id = int(row["id"])
+            else:
+                row = connection.execute(
+                    "SELECT id FROM scans ORDER BY COALESCE(timestamp, started_at) DESC, id DESC LIMIT 1"
+                ).fetchone()
+                if row is not None:
+                    target_row_id = int(row["id"])
+            if target_row_id is None:
+                return False
+            cursor = connection.execute(
+                "UPDATE devices SET open_ports = ? WHERE scan_id = ? AND ip_address = ?",
+                (encoded, target_row_id, cleaned_ip),
+            )
+            return cursor.rowcount > 0
+
+    def update_scan_ground_truth(
+        self,
+        scan_id: str | int | None = None,
+        *,
+        health_score: object = _UNSET,
+        wan_reachable: object = _UNSET,
+        dns_resolved: object = _UNSET,
+        fault_layer: object = _UNSET,
+    ) -> bool:
+        """Update persisted health score or WAN/DNS flags on the target or latest scan."""
+        self.initialize()
+        assignments: list[str] = []
+        values: list[object] = []
+        if health_score is not _UNSET:
+            assignments.append("health_score = ?")
+            values.append(None if health_score is None else int(health_score))
+        if wan_reachable is not _UNSET:
+            assignments.append("wan_reachable = ?")
+            values.append(None if wan_reachable is None else int(bool(wan_reachable)))
+        if dns_resolved is not _UNSET:
+            assignments.append("dns_resolved = ?")
+            values.append(None if dns_resolved is None else int(bool(dns_resolved)))
+        if fault_layer is not _UNSET:
+            assignments.append("fault_layer = ?")
+            values.append(None if fault_layer is None else str(fault_layer))
+        if not assignments:
+            return False
+        with self._session() as connection:
+            if scan_id is not None and str(scan_id).strip():
+                identifier = str(scan_id).strip()
+                row = connection.execute(
+                    "SELECT id FROM scans WHERE scan_id = ? ORDER BY id DESC LIMIT 1",
+                    (identifier,),
+                ).fetchone()
+                if row is None and identifier.isdigit():
+                    row = connection.execute(
+                        "SELECT id FROM scans WHERE id = ? LIMIT 1",
+                        (int(identifier),),
+                    ).fetchone()
+            else:
+                row = connection.execute(
+                    "SELECT id FROM scans ORDER BY COALESCE(timestamp, started_at) DESC, id DESC LIMIT 1"
+                ).fetchone()
+            if row is None:
+                return False
+            values.append(int(row["id"]))
+            connection.execute(
+                f"UPDATE scans SET {', '.join(assignments)} WHERE id = ?",
+                values,
+            )
+            return True
+
     def get_previous_scan_summary(
         self, exclude_scan_id: str | None = None
     ) -> dict[str, object] | None:
@@ -372,8 +521,11 @@ class DatabaseManager:
         self.initialize()
         query = """
             SELECT s.scan_id, s.timestamp, s.subnet, s.health_score,
-                   COALESCE(s.avg_latency, AVG(d.avg_latency)) AS avg_latency,
-                   MAX(COALESCE(d.max_latency, d.avg_latency)) AS max_latency,
+                   COALESCE(
+                       s.avg_latency,
+                       AVG(CASE WHEN LOWER(COALESCE(d.status, '')) != 'unreachable' THEN d.avg_latency END)
+                   ) AS avg_latency,
+                   MAX(CASE WHEN LOWER(COALESCE(d.status, '')) != 'unreachable' THEN COALESCE(d.max_latency, d.avg_latency) END) AS max_latency,
                    COALESCE(s.packet_loss, AVG(d.packet_loss)) AS packet_loss,
                    COUNT(d.id) AS device_count
             FROM scans AS s
@@ -406,8 +558,11 @@ class DatabaseManager:
             return self.get_previous_scan_summary(exclude_scan_id=exclude_id)
         query = """
             SELECT s.scan_id, s.timestamp, s.subnet, s.health_score,
-                   COALESCE(s.avg_latency, AVG(d.avg_latency)) AS avg_latency,
-                   MAX(COALESCE(d.max_latency, d.avg_latency)) AS max_latency,
+                   COALESCE(
+                       s.avg_latency,
+                       AVG(CASE WHEN LOWER(COALESCE(d.status, '')) != 'unreachable' THEN d.avg_latency END)
+                   ) AS avg_latency,
+                   MAX(CASE WHEN LOWER(COALESCE(d.status, '')) != 'unreachable' THEN COALESCE(d.max_latency, d.avg_latency) END) AS max_latency,
                    COALESCE(s.packet_loss, AVG(d.packet_loss)) AS packet_loss,
                    COUNT(d.id) AS device_count
             FROM scans AS s
