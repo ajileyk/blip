@@ -32,6 +32,7 @@ from blip.core.analyzer import (
     resolve_device_name,
     score_band,
 )
+from blip.core.oui_lookup import get_oui_registry_meta, lookup_vendor_info
 from blip.core.scanner import (
     discover_devices,
     get_local_network_info,
@@ -211,16 +212,33 @@ class _ApiController:
     def _json_devices(
         devices: list[dict[str, object]],
         nicknames: dict[str, str],
+        vendor_overrides: dict[str, str] | None = None,
     ) -> list[dict[str, object]]:
         result = []
+        overrides = vendor_overrides or {}
         for original in devices:
             device = dict(original)
             mac = DatabaseManager.normalize_mac(device.get("mac_address"))
+            override = overrides.get(mac, "") if mac else ""
             if mac:
                 device["mac_address"] = mac
                 device["nickname"] = nicknames.get(mac, "")
             else:
                 device["nickname"] = ""
+            vendor_info = lookup_vendor_info(
+                mac or str(device.get("mac_address") or ""),
+                user_override=override,
+            )
+            source = str(vendor_info["source"])
+            if source in {"user", "ieee", "private"} and vendor_info["vendor"]:
+                device["vendor"] = str(vendor_info["vendor"])
+            else:
+                existing_vendor = str(device.get("vendor") or "").strip()
+                if existing_vendor.casefold() in {"", "unknown", "unknown vendor", "unknown oui"}:
+                    device["vendor"] = "Unknown Vendor"
+            device["vendor_override"] = override
+            device["vendor_source"] = source
+            device["randomized_mac"] = bool(vendor_info["randomized"])
             if str(device.get("status") or "").strip().lower() == "unreachable":
                 device["avg_latency"] = None
                 device["avg_latency_ms"] = None
@@ -393,6 +411,7 @@ class _ApiController:
         history: list[dict[str, object]] | None = None,
     ) -> dict[str, object]:
         nicknames = self.database.get_nicknames()
+        vendor_overrides = self.database.get_vendor_overrides()
         expected_findings = self.database.get_expected_findings()
         with self._lock:
             last_troubleshoot = dict(self._last_troubleshoot) if self._last_troubleshoot else {}
@@ -403,6 +422,7 @@ class _ApiController:
             devices = self._json_devices(
                 raw_devices if isinstance(raw_devices, list) else [],
                 nicknames,
+                vendor_overrides,
             )
             current_scan["devices"] = devices
 
@@ -455,6 +475,7 @@ class _ApiController:
             item_devices = self._json_devices(
                 item.get("devices") if isinstance(item.get("devices"), list) else [],
                 nicknames,
+                vendor_overrides,
             )
             item["devices"] = item_devices
             item_key = str(item.get("scan_id") or item.get("id") or "")
@@ -626,7 +647,15 @@ class _ApiController:
             {"term": item["label"], "definition": item["tooltip"]}
             for item in TECHNICAL_HELP.values()
         ]
-        state.update({"copy": copy, "glossary": glossary})
+        registry_meta = get_oui_registry_meta()
+        state.update(
+            {
+                "copy": copy,
+                "glossary": glossary,
+                "oui_built": registry_meta["built"],
+                "oui_count": registry_meta["count"],
+            }
+        )
         return state
 
     def start_scan(self) -> dict[str, object]:
@@ -714,15 +743,25 @@ class _ApiController:
             previous = self.database.get_previous_scan_summary()
             known_macs = self.database.get_known_macs()
             nicknames = self.database.get_nicknames()
+            vendor_overrides = self.database.get_vendor_overrides()
             expected_findings = self.database.get_expected_findings()
             flag_new_devices(devices, known_macs)
             for device in devices:
                 mac = DatabaseManager.normalize_mac(device.get("mac_address"))
+                override = vendor_overrides.get(mac, "") if mac else ""
                 if mac:
                     device["mac_address"] = mac
                     device["nickname"] = nicknames.get(mac, "")
                 else:
                     device["nickname"] = ""
+                vendor_info = lookup_vendor_info(
+                    mac or str(device.get("mac_address") or ""),
+                    user_override=override,
+                )
+                device["vendor"] = str(vendor_info["vendor"] or "Unknown Vendor")
+                device["vendor_override"] = override
+                device["vendor_source"] = str(vendor_info["source"])
+                device["randomized_mac"] = bool(vendor_info["randomized"])
                 device["status"] = classify_status(
                     _number(device.get("avg_latency_ms")),
                     _number(device.get("packet_loss_pct")) or 0,
@@ -848,6 +887,38 @@ class _ApiController:
             "status": "saved",
             "mac_address": normalized_mac,
             "nickname": cleaned,
+            **state,
+            "devices": latest_devices,
+        }
+
+    def set_device_vendor(self, mac: str, vendor: str) -> dict[str, object]:
+        """Persist or clear a custom vendor override and return synced latest scan state."""
+        with self._lock:
+            if self._closed:
+                return {"status": "closed"}
+        normalized_mac = DatabaseManager.normalize_mac(mac)
+        if not normalized_mac:
+            return {
+                "status": "error",
+                "message": "This device has no valid MAC address, so its vendor cannot be customized.",
+            }
+        if not isinstance(vendor, str):
+            return {"status": "error", "message": "Vendor must be text."}
+        cleaned = vendor.strip()
+        try:
+            self.database.set_device_vendor(normalized_mac, cleaned)
+            state = self._synced_state_snapshot(sync_db_score=False)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.exception("Device vendor override could not be saved.")
+            return {"status": "error", "message": str(exc)}
+        latest_scan = state["latest_scan"]
+        latest_devices = (
+            latest_scan.get("devices", []) if isinstance(latest_scan, dict) else []
+        )
+        return {
+            "status": "saved",
+            "mac_address": normalized_mac,
+            "vendor": cleaned,
             **state,
             "devices": latest_devices,
         }
@@ -1193,10 +1264,12 @@ class _ApiController:
         if requested_id and target_scan is None:
             raise ValueError(f"Scan '{requested_id}' was not found.")
         nicknames = self.database.get_nicknames()
+        vendor_overrides = self.database.get_vendor_overrides()
         expected_findings = self.database.get_expected_findings()
         devices = self._json_devices(
             target_scan.get("devices", []) if target_scan else [],
             nicknames,
+            vendor_overrides,
         )
         metadata = dict(target_scan or {})
         metadata.pop("devices", None)
@@ -1506,6 +1579,14 @@ class BlipWebApi:
         controller = _controller_for(self)
         return (
             controller.rename_device(mac, nickname)
+            if controller
+            else {"status": "closed"}
+        )
+
+    def set_device_vendor(self, mac: str, vendor: str) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.set_device_vendor(mac, vendor)
             if controller
             else {"status": "closed"}
         )

@@ -432,22 +432,34 @@ def _packet_loss_score(
 
 
 def infer_device_type(device: dict[str, object]) -> str:
-    """Infer a display category from a device's available identity fields."""
+    """Infer a display category from role, hostname/vendor patterns, and open ports."""
+    role = str(device.get("device_role") or "").strip().lower()
+    if any(token in role for token in ("router", "gateway", "access point")):
+        return "router"
+
     identity = " ".join(
         str(device.get(key, ""))
-        for key in ("device_role", "hostname", "vendor", "nickname")
+        for key in ("device_role", "hostname", "vendor", "vendor_override", "nickname")
     ).casefold()
     identity = re.sub(r"[^a-z0-9]+", " ", identity)
+    padded = f" {identity} "
+
     categories = (
-        ("router", ("router", "gateway", "access point", "wi fi")),
-        ("phone", ("phone", "iphone", "android", "mobile")),
-        ("tv", ("television", "smart tv", "tv", "roku", "chromecast", "fire tv")),
-        ("laptop", ("laptop", "notebook", "computer", "desktop", "windows pc", "macbook")),
-        ("iot", ("camera", "printer", "thermostat", "smart", "sensor", "speaker", "plug")),
+        ("router", ("router", "gateway", "access point", "ubiquiti", "mikrotik", "openwrt", "asuswrt", "eero", "orbi")),
+        ("phone", ("phone", "iphone", "ipad", "android", "mobile", "galaxy", "pixel", "oneplus", "redmi", "oppo", "vivo", "realme")),
+        ("tv", ("television", "smart tv", "tv", "roku", "chromecast", "fire tv", "apple tv", "bravia", "webos", "tizen")),
+        ("iot", ("camera", "printer", "thermostat", "smart", "sensor", "speaker", "plug", "esp", "espressif", "tuya", "sonoff", "shelly", "hue", "echo", "alexa", "ring", "nest", "laserjet", "officejet", "deskjet", "epson", "brother", "canon")),
+        ("laptop", ("this pc", "laptop", "notebook", "computer", "desktop", "windows pc", "macbook", "imac", "thinkpad", "latitude", "inspiron", "pavilion", "surface", "workstation")),
     )
     for device_type, keywords in categories:
-        if any(f" {keyword} " in f" {identity} " for keyword in keywords):
+        if any(f" {keyword} " in padded for keyword in keywords):
             return device_type
+
+    ports = set(_normalize_ports(device.get("open_ports")))
+    if 62078 in ports:
+        return "phone"
+    if ports & {9100, 631, 554}:
+        return "iot"
     return "unknown"
 
 

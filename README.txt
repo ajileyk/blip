@@ -65,13 +65,15 @@ Bytecode check and full pytest suite:
 
 Packaging & Portability Notes
 -----------------------------
-- Source checkouts resolve assets (`blip/gui/web/`, `templates/`) and the
-  SQLite database (`blip_history.db`) relative to `main.py` via `pathlib.Path`.
+- Source checkouts and PyInstaller bundles resolve bundled read-only assets
+  (`blip/gui/web/`, `templates/`, `blip/data/`) via `blip/core/paths.py`
+  (`get_resource_root()`), while `blip_history.db` is stored in `get_data_root()`.
 - Arbitrary scanning and port probing strictly enforce private IPv4 bounds
   (`validate_scan_network`, `scan_ports`); only `run_quick_troubleshoot()`
   contacts fixed external endpoints (`1.1.1.1`/`8.8.8.8` + `google.com`).
-- If freezing into a standalone executable (e.g., with PyInstaller), bundle
-  `blip/gui/web` and `templates` (and optional `assets/logo.png`) as data
-  directories, and run from a user-writable folder (do not install directly
+- If freezing into a standalone executable (see `build_exe.ps1`), bundle
+  `blip/gui/web`, `templates`, and `blip/data` (`--add-data "blip/data;blip/data"`,
+  plus optional `assets`) so offline IEEE OUI vendor lookup works inside the
+  executable, and run from a user-writable folder (do not install directly
   into a read-only directory such as `C:\Program Files` unless redirecting
   database writes to `%LOCALAPPDATA%`).

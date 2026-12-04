@@ -606,6 +606,19 @@
                       </div>
                       <p class="inspector-inline-note" id="inspector-nickname-status" role="status" aria-live="polite"></p>
                     </form>
+                    <form class="inspector-nickname-form" id="inspector-vendor-form">
+                      <label class="field-label" for="inspector-vendor-input">Vendor</label>
+                      <div class="inspector-nickname-row">
+                        <label class="search-field inspector-input-wrap">
+                          <span class="sr-only">Custom vendor override</span>
+                          <input id="inspector-vendor-input" type="text" maxlength="64" autocomplete="off" placeholder="Set custom vendor">
+                        </label>
+                        <button class="button button-secondary" id="inspector-vendor-save" type="submit">Save</button>
+                        <button class="button button-secondary" id="inspector-vendor-clear" type="button" hidden>Clear</button>
+                      </div>
+                      <p class="inspector-inline-note" id="inspector-vendor-hint" hidden>Private Wi-Fi address — device rotates its MAC for privacy</p>
+                      <p class="inspector-inline-note" id="inspector-vendor-status" role="status" aria-live="polite"></p>
+                    </form>
                   </section>
 
                   <section class="inspector-section">
@@ -934,6 +947,7 @@
                       <div><dt>Subnet</dt><dd id="report-subnet">Not available</dd></div>
                       <div><dt>Gateway</dt><dd id="report-gateway-ip">Not available</dd></div>
                       <div><dt>Captured</dt><dd id="report-last-scan">Not yet scanned</dd></div>
+                      <div><dt>Vendor registry</dt><dd id="report-oui-built">—</dd></div>
                     </dl>
                   </section>
 
@@ -1262,6 +1276,7 @@
             </div>
           </section>
         </div>
+        <p class="popover-meta" id="oui-registry-meta">Vendor registry: Offline</p>
       </div>
     </div>
 

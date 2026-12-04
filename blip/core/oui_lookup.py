@@ -1,162 +1,90 @@
-"""Offline lookup of common IEEE MAC address prefixes."""
+"""Offline IEEE OUI registry lookup, randomized-MAC detection, and multicast checks."""
 
 from __future__ import annotations
 
+from functools import lru_cache
+import json
 import re
 
-# Offline 3-byte IEEE OUI prefixes keep hardware vendor lookup independent of internet access.
-_OUI_VENDORS = {
-    "00:03:93": "Apple",
-    "00:0A:95": "Apple",
-    "00:14:51": "Apple",
-    "00:16:CB": "Apple",
-    "00:17:F2": "Apple",
-    "00:1B:63": "Apple",
-    "00:1C:B3": "Apple",
-    "00:1D:4F": "Apple",
-    "00:1E:C2": "Apple",
-    "00:1F:5B": "Apple",
-    "00:21:E9": "Apple",
-    "00:22:41": "Apple",
-    "00:23:12": "Apple",
-    "00:23:DF": "Apple",
-    "00:25:00": "Apple",
-    "00:25:BC": "Apple",
-    "00:26:08": "Apple",
-    "3C:07:54": "Apple",
-    "5C:F9:38": "Apple",
-    "AC:BC:32": "Apple",
-    "F0:18:98": "Apple",
-    "00:12:FB": "Samsung",
-    "00:15:99": "Samsung",
-    "00:16:6B": "Samsung",
-    "00:1D:25": "Samsung",
-    "00:21:19": "Samsung",
-    "00:23:39": "Samsung",
-    "00:26:37": "Samsung",
-    "08:08:C2": "Samsung",
-    "50:01:BB": "Samsung",
-    "78:47:1D": "Samsung",
-    "00:02:B3": "Intel",
-    "00:03:47": "Intel",
-    "00:04:23": "Intel",
-    "00:07:E9": "Intel",
-    "00:0C:F1": "Intel",
-    "00:13:02": "Intel",
-    "00:15:00": "Intel",
-    "00:16:6F": "Intel",
-    "00:19:D1": "Intel",
-    "00:1B:21": "Intel",
-    "00:1C:BF": "Intel",
-    "00:1D:E0": "Intel",
-    "00:1E:64": "Intel",
-    "00:1F:3B": "Intel",
-    "00:21:5C": "Intel",
-    "00:22:FA": "Intel",
-    "00:24:D7": "Intel",
-    "3C:A9:F4": "Intel",
-    "00:0E:C6": "Realtek",
-    "00:E0:4C": "Realtek",
-    "52:54:00": "Realtek",
-    "00:1D:0F": "TP-Link",
-    "14:CC:20": "TP-Link",
-    "50:C7:BF": "TP-Link",
-    "54:C8:0F": "TP-Link",
-    "60:E3:27": "TP-Link",
-    "C0:06:C3": "TP-Link",
-    "F4:EC:38": "TP-Link",
-    "00:0C:6E": "ASUS",
-    "00:11:2F": "ASUS",
-    "00:15:F2": "ASUS",
-    "00:1A:92": "ASUS",
-    "00:1B:FC": "ASUS",
-    "00:1D:60": "ASUS",
-    "00:22:15": "ASUS",
-    "00:23:54": "ASUS",
-    "00:24:8C": "ASUS",
-    "00:26:18": "ASUS",
-    "00:1B:11": "D-Link",
-    "00:26:5A": "D-Link",
-    "1C:7E:E5": "D-Link",
-    "28:10:7B": "D-Link",
-    "00:04:5A": "Linksys",
-    "00:06:25": "Linksys",
-    "00:0C:41": "Linksys",
-    "00:14:BF": "Linksys",
-    "00:18:39": "Linksys",
-    "00:21:29": "Linksys",
-    "00:22:6B": "Linksys",
-    "00:09:5B": "Netgear",
-    "00:0F:B5": "Netgear",
-    "00:14:6C": "Netgear",
-    "00:1B:2F": "Netgear",
-    "00:1E:2A": "Netgear",
-    "00:22:3F": "Netgear",
-    "00:24:B2": "Netgear",
-    "00:26:F2": "Netgear",
-    "00:1A:11": "Google",
-    "3C:5A:B4": "Google",
-    "F4:F5:D8": "Google",
-    "00:1A:2B": "Huawei",
-    "00:18:82": "Huawei",
-    "00:25:9E": "Huawei",
-    "00:46:4B": "Huawei",
-    "00:9A:CD": "Huawei",
-    "04:C0:6F": "Huawei",
-    "00:0E:8F": "Xiaomi",
-    "14:F6:5A": "Xiaomi",
-    "28:6C:07": "Xiaomi",
-    "34:CE:00": "Xiaomi",
-    "64:09:80": "Xiaomi",
-    "78:11:DC": "Xiaomi",
-    "00:1E:10": "Sony",
-    "00:19:C5": "Sony",
-    "00:24:8D": "Sony",
-    "00:13:A9": "Microsoft",
-    "00:15:5D": "Microsoft",
-    "00:17:FA": "Microsoft",
-    "00:1D:D8": "Microsoft",
-    "7C:1E:52": "Microsoft",
-    "00:14:22": "Dell",
-    "00:1A:A0": "Dell",
-    "00:1C:23": "Dell",
-    "00:21:70": "Dell",
-    "00:24:E8": "Dell",
-    "00:26:B9": "Dell",
-    "00:1E:0B": "HP",
-    "00:21:5A": "HP",
-    "00:23:7D": "HP",
-    "00:25:B3": "HP",
-    "00:26:55": "HP",
-    "00:16:41": "Lenovo",
-    "00:1A:6B": "Lenovo",
-    "00:21:CC": "Lenovo",
-    "00:22:68": "Lenovo",
-    "00:24:7E": "Lenovo",
-    "00:26:2D": "Lenovo",
-    "00:1F:16": "Dell",
-    "00:23:AE": "Dell",
-    "00:50:56": "VMware",
-    "08:00:27": "Oracle VirtualBox",
-    "00:15:5D": "Microsoft",
-    "B8:27:EB": "Raspberry Pi",
-    "DC:A6:32": "Raspberry Pi",
-    "E4:5F:01": "Raspberry Pi",
-    "B4:E6:2D": "Espressif",
-    "24:0A:C4": "Espressif",
-    "30:AE:A4": "Espressif",
-    "7C:DF:A1": "Espressif",
-    "00:1E:C0": "Vivo",
-    "00:1A:79": "Oppo",
-    "00:0A:F5": "Oppo",
-}
+from .paths import get_resource_root
+
+
+_NON_HEX_RE = re.compile(r"[^0-9A-Fa-f]")
+
+
+@lru_cache(maxsize=1)
+def _load_registry() -> tuple[str | None, dict[str, str]]:
+    """Load the prebuilt IEEE OUI JSON once from the bundled resource root."""
+    path = get_resource_root() / "blip" / "data" / "oui.json"
+    if not path.is_file():
+        return None, {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None, {}
+    if not isinstance(raw, dict):
+        return None, {}
+    built_raw = raw.get("built")
+    built = str(built_raw).strip() if isinstance(built_raw, str) and built_raw.strip() else None
+    raw_entries = raw.get("entries")
+    if not isinstance(raw_entries, dict):
+        return built, {}
+    entries: dict[str, str] = {}
+    for key, value in raw_entries.items():
+        prefix = _NON_HEX_RE.sub("", str(key or "")).upper()
+        vendor = str(value or "").strip()
+        if prefix in {prefix} and len(prefix) in {6, 7, 9} and vendor:
+            entries[prefix] = vendor
+    return built, entries
+
+
+def clear_oui_registry_cache() -> None:
+    """Clear the cached IEEE OUI registry (intended for tests)."""
+    _load_registry.cache_clear()
+
+
+def get_oui_registry_meta() -> dict[str, object]:
+    """Return build date and entry count for the bundled IEEE OUI registry."""
+    built, entries = _load_registry()
+    return {"built": built, "count": len(entries)}
+
+
+def lookup_vendor_info(
+    mac_address: str | None,
+    user_override: str | None = None,
+) -> dict[str, object]:
+    """Inspect a MAC address using user override, IEEE bit rules, and longest prefix match."""
+    if isinstance(user_override, str):
+        cleaned_override = user_override.strip()
+        if cleaned_override and cleaned_override.casefold() != "unknown vendor":
+            return {"vendor": cleaned_override, "source": "user", "randomized": False}
+
+    hex_mac = _NON_HEX_RE.sub("", str(mac_address or "")).upper()
+    if len(hex_mac) != 12:
+        return {"vendor": None, "source": "invalid", "randomized": False}
+
+    first_octet = int(hex_mac[:2], 16)
+    # Check I/G multicast bit (0x01) and broadcast before U/L randomized bit (0x02) since 0xFF sets both.
+    if (first_octet & 0x01) or hex_mac == "FFFFFFFFFFFF":
+        return {"vendor": None, "source": "multicast", "randomized": False}
+
+    if first_octet & 0x02:
+        return {
+            "vendor": "Private Wi-Fi address",
+            "source": "private",
+            "randomized": True,
+        }
+
+    _, entries = _load_registry()
+    for prefix_len in (9, 7, 6):
+        matched = entries.get(hex_mac[:prefix_len])
+        if matched:
+            return {"vendor": matched, "source": "ieee", "randomized": False}
+
+    return {"vendor": None, "source": "unknown", "randomized": False}
 
 
 def lookup_vendor(mac_address: str | None) -> str:
     """Return a known vendor for a MAC address, or ``Unknown Vendor``."""
-    if not mac_address:
-        return "Unknown Vendor"
-    normalized = mac_address.strip().upper().replace("-", ":")
-    if re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}", normalized) is None:
-        return "Unknown Vendor"
-    return _OUI_VENDORS.get(normalized[:8], "Unknown Vendor")
+    info = lookup_vendor_info(mac_address)
+    return str(info["vendor"] or "Unknown Vendor")

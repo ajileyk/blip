@@ -12,7 +12,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from .oui_lookup import lookup_vendor
+from .oui_lookup import lookup_vendor, lookup_vendor_info
 
 logger = logging.getLogger(__name__)
 
@@ -269,7 +269,10 @@ def arp_lookup() -> dict[str, str]:
         re.IGNORECASE,
     )
     for match in pattern.finditer(output):
-        mapping[match.group("ip")] = match.group("mac").replace("-", ":").upper()
+        mac = match.group("mac").replace("-", ":").upper()
+        if lookup_vendor_info(mac)["source"] == "multicast":
+            continue
+        mapping[match.group("ip")] = mac
     return mapping
 
 
@@ -368,6 +371,7 @@ def discover_devices(
                         if gateway is not None and address == gateway
                         else "Local Device"
                     )
+                    vendor_info = lookup_vendor_info(mac_address)
                     metrics.update(
                         {
                             "ip_address": address,
@@ -375,7 +379,9 @@ def discover_devices(
                             "hostname": _hostname(address),
                             "latency_ms": metrics["avg_latency_ms"],
                             "packet_loss": metrics["packet_loss_pct"],
-                            "vendor": lookup_vendor(mac_address),
+                            "vendor": str(vendor_info["vendor"] or "Unknown Vendor"),
+                            "vendor_source": str(vendor_info["source"]),
+                            "randomized_mac": bool(vendor_info["randomized"]),
                             "device_role": device_role,
                         }
                     )
@@ -400,8 +406,11 @@ def discover_devices(
             if device.get("mac_address") == "Unknown":
                 mac_address = refreshed_arp.get(str(device.get("ip_address") or ""), "Unknown")
                 if mac_address != "Unknown":
+                    vendor_info = lookup_vendor_info(mac_address)
                     device["mac_address"] = mac_address
-                    device["vendor"] = lookup_vendor(mac_address)
+                    device["vendor"] = str(vendor_info["vendor"] or "Unknown Vendor")
+                    device["vendor_source"] = str(vendor_info["source"])
+                    device["randomized_mac"] = bool(vendor_info["randomized"])
     return sorted(devices, key=lambda device: str(device["ip_address"]))
 
 

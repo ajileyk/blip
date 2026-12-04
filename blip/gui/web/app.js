@@ -70,6 +70,8 @@
   let latestSummary = {};
   let latestWanStatus = {};
   let backendSecurityFindings = [];
+  let ouiBuilt = null;
+  let ouiCount = 0;
   let networkInfo = {};
   let trendMode = "typical";
   let sortKey = "ip_address";
@@ -433,8 +435,23 @@
       selectedReportScanId = nextScanId;
     }
     selectedReportData = null;
+    if (!preserveMeta || state.oui_built !== undefined) {
+      ouiBuilt = state.oui_built ? String(state.oui_built) : null;
+    }
+    if (!preserveMeta || state.oui_count !== undefined) {
+      ouiCount = number(state.oui_count) || 0;
+    }
     if (!preserveMeta) renderSharedCopy();
+    renderRegistryMeta();
     renderAll(latestRadarAxes);
+  }
+
+  function renderRegistryMeta() {
+    const label = ouiBuilt
+      ? `Vendor registry: ${ouiBuilt}${ouiCount ? ` (${ouiCount.toLocaleString()} prefixes)` : ""}`
+      : "Vendor registry: Offline";
+    setText("oui-registry-meta", label);
+    setText("report-oui-built", ouiBuilt || "Offline");
   }
 
   function renderSharedCopy() {
@@ -1866,6 +1883,19 @@
     }
     setText("inspector-nickname-status", "");
 
+    const vendorInput = document.getElementById("inspector-vendor-input");
+    const vendorClearBtn = document.getElementById("inspector-vendor-clear");
+    const vendorHint = document.getElementById("inspector-vendor-hint");
+    if (vendorInput && document.activeElement !== vendorInput) {
+      vendorInput.value = String(device.vendor_override || "");
+    }
+    if (vendorClearBtn) vendorClearBtn.hidden = !Boolean(device.vendor_override);
+    if (vendorHint) {
+      vendorHint.hidden = !Boolean(device.randomized_mac);
+      vendorHint.textContent = "Private Wi-Fi address — device rotates its MAC for privacy";
+    }
+    setText("inspector-vendor-status", "");
+
     const details = document.getElementById("inspector-details");
     if (details) {
       details.replaceChildren();
@@ -1941,6 +1971,47 @@
       status.textContent = error.message || "Could not save nickname.";
     } finally {
       button.disabled = false;
+    }
+  }
+
+  async function saveInspectorVendor(overrideValue = null) {
+    const device = inspectedDevice();
+    if (!device) return;
+    const rawMac = String(device.mac_address || "").trim();
+    if (!/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(rawMac)) {
+      openAlertDialog({
+        title: "Vendor cannot be saved",
+        message: "This device has no valid MAC address recorded yet, so a persistent vendor cannot be saved.",
+        tone: "warn",
+        confirmLabel: "OK",
+      });
+      return;
+    }
+    const input = document.getElementById("inspector-vendor-input");
+    const saveBtn = document.getElementById("inspector-vendor-save");
+    const clearBtn = document.getElementById("inspector-vendor-clear");
+    const status = document.getElementById("inspector-vendor-status");
+    const nextVendor = typeof overrideValue === "string"
+      ? overrideValue
+      : (input ? input.value.trim() : "");
+    if (saveBtn) saveBtn.disabled = true;
+    if (clearBtn) clearBtn.disabled = true;
+    if (status) status.textContent = "Saving…";
+    try {
+      const result = await getBridge().set_device_vendor(rawMac, nextVendor);
+      if (!result || result.status !== "saved") throw new Error(result && result.message || "Could not save vendor.");
+      const canonicalMac = String(result.mac_address || rawMac).trim().toUpperCase().replace(/-/g, ":");
+      const savedVendor = typeof result.vendor === "string" ? result.vendor : nextVendor;
+      inspectedDeviceKey = canonicalMac;
+      updateState(result, { preserveMeta: true });
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
+      if (status) status.textContent = savedVendor ? "Saved." : "Vendor override cleared.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Could not save vendor.";
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+      if (clearBtn) clearBtn.disabled = false;
     }
   }
 
@@ -3766,6 +3837,13 @@
     });
     document.getElementById("inspector-close")?.addEventListener("click", () => closeDeviceInspector(true));
     document.getElementById("inspector-nickname-form")?.addEventListener("submit", saveInspectorNickname);
+    document.getElementById("inspector-vendor-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      saveInspectorVendor(null);
+    });
+    document.getElementById("inspector-vendor-clear")?.addEventListener("click", () => {
+      saveInspectorVendor("");
+    });
     document.getElementById("inspector-open-live-watch")?.addEventListener("click", () => {
       const device = inspectedDevice();
       const ip = device && String(device.ip_address || "");

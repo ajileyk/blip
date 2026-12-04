@@ -5228,6 +5228,12 @@ body.is-scanning .empty-state-overlay {
   font-weight: 600;
 }
 
+.popover-meta {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
 @keyframes dialog-pop {
   from {
     opacity: 0;

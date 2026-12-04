@@ -77,6 +77,7 @@ class DatabaseManager:
                     mac_address TEXT PRIMARY KEY,
                     nickname TEXT,
                     vendor TEXT,
+                    vendor_override TEXT,
                     first_seen TEXT,
                     last_seen TEXT
                 );
@@ -118,6 +119,9 @@ class DatabaseManager:
                 "device_role": "TEXT",
                 "is_new": "INTEGER DEFAULT 0",
             },
+            "device_profiles": {
+                "vendor_override": "TEXT",
+            },
         }
         # Inspect existing columns via PRAGMA table_info so schema upgrades keep historical DB rows intact.
         for table, additions in columns.items():
@@ -127,7 +131,7 @@ class DatabaseManager:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         # Older DBs stored hyphenated/lowercase MACs or "unknown"; normalize keys and merge duplicates.
         profile_rows = connection.execute(
-            "SELECT mac_address, nickname, vendor, first_seen, last_seen FROM device_profiles"
+            "SELECT mac_address, nickname, vendor, vendor_override, first_seen, last_seen FROM device_profiles"
         ).fetchall()
         for row in profile_rows:
             raw_mac = str(row["mac_address"] or "")
@@ -144,11 +148,12 @@ class DatabaseManager:
                 )
                 connection.execute(
                     """
-                    INSERT INTO device_profiles (mac_address, nickname, vendor, first_seen, last_seen)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO device_profiles (mac_address, nickname, vendor, vendor_override, first_seen, last_seen)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(mac_address) DO UPDATE SET
                         nickname = COALESCE(NULLIF(device_profiles.nickname, ''), excluded.nickname),
                         vendor = COALESCE(NULLIF(device_profiles.vendor, ''), excluded.vendor),
+                        vendor_override = COALESCE(NULLIF(device_profiles.vendor_override, ''), excluded.vendor_override),
                         first_seen = COALESCE(device_profiles.first_seen, excluded.first_seen),
                         last_seen = COALESCE(device_profiles.last_seen, excluded.last_seen)
                     """,
@@ -156,6 +161,7 @@ class DatabaseManager:
                         normalized,
                         row["nickname"],
                         row["vendor"],
+                        row["vendor_override"],
                         row["first_seen"],
                         row["last_seen"],
                     ),
@@ -257,13 +263,19 @@ class DatabaseManager:
         if not scans:
             return []
         nickname_rows = connection.execute(
-            "SELECT mac_address, nickname FROM device_profiles "
-            "WHERE nickname IS NOT NULL AND nickname != ''"
+            "SELECT mac_address, nickname, vendor_override FROM device_profiles "
+            "WHERE (nickname IS NOT NULL AND nickname != '') "
+            "OR (vendor_override IS NOT NULL AND vendor_override != '')"
         ).fetchall()
         nicknames = {
             norm: str(row["nickname"])
             for row in nickname_rows
-            if (norm := self.normalize_mac(row["mac_address"]))
+            if row["nickname"] and (norm := self.normalize_mac(row["mac_address"]))
+        }
+        vendor_overrides = {
+            norm: str(row["vendor_override"])
+            for row in nickname_rows
+            if row["vendor_override"] and (norm := self.normalize_mac(row["mac_address"]))
         }
         result = []
         for scan in scans:
@@ -294,8 +306,12 @@ class DatabaseManager:
                 if norm_mac:
                     row["mac_address"] = norm_mac
                     row["nickname"] = nicknames.get(norm_mac, "")
+                    row["vendor_override"] = vendor_overrides.get(norm_mac, "")
+                    if row["vendor_override"]:
+                        row["vendor"] = row["vendor_override"]
                 else:
                     row["nickname"] = ""
+                    row["vendor_override"] = ""
             item = dict(scan)
             item["wan_reachable"] = (
                 None if item.get("wan_reachable") is None else bool(item["wan_reachable"])
@@ -364,6 +380,41 @@ class DatabaseManager:
                 for row in rows
                 if (norm := self.normalize_mac(row["mac_address"]))
             }
+
+    def get_vendor_overrides(self) -> dict[str, str]:
+        """Return saved non-empty user vendor overrides keyed by normalized uppercase MAC."""
+        self.initialize()
+        with self._session() as connection:
+            rows = connection.execute(
+                "SELECT mac_address, vendor_override FROM device_profiles "
+                "WHERE vendor_override IS NOT NULL AND vendor_override != ''"
+            ).fetchall()
+            return {
+                norm: str(row["vendor_override"])
+                for row in rows
+                if (norm := self.normalize_mac(row["mac_address"]))
+            }
+
+    def set_device_vendor(self, mac_address: str, vendor_override: str) -> None:
+        """Create, update, or clear a user vendor override on a device profile."""
+        self.initialize()
+        mac = self.normalize_mac(mac_address)
+        if not mac:
+            raise ValueError("A valid MAC address is required to save a device vendor.")
+        cleaned = str(vendor_override or "").strip()
+        stored = None if not cleaned or cleaned.casefold() == "unknown vendor" else cleaned
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with self._session() as connection:
+            connection.execute(
+                """
+                INSERT INTO device_profiles (mac_address, vendor_override, first_seen, last_seen)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(mac_address) DO UPDATE SET
+                    vendor_override = excluded.vendor_override,
+                    last_seen = excluded.last_seen
+                """,
+                (mac, stored, timestamp, timestamp),
+            )
 
     def set_device_nickname(self, mac_address: str, nickname: str) -> None:
         """Create or update a device profile nickname."""
