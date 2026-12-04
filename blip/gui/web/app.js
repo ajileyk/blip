@@ -98,6 +98,7 @@
   const expectedFindings = new Set();
   let selectedReportScanId = null;
   let selectedReportData = null;
+  let isScanning = false;
   let latestScanComparison = null;
   let reportRequestSeq = 0;
   let securitySeverityFilter = "all";
@@ -377,12 +378,25 @@
     el.replaceChildren(dot, text);
   }
 
+  function sortScansNewestFirst(list) {
+    return (Array.isArray(list) ? list.filter((item) => item && typeof item === "object") : [])
+      .slice()
+      .sort((a, b) => {
+        const timeA = Date.parse(String(a.timestamp || a.started_at || "")) || 0;
+        const timeB = Date.parse(String(b.timestamp || b.started_at || "")) || 0;
+        if (timeB !== timeA) return timeB - timeA;
+        const idA = number(a.id) ?? 0;
+        const idB = number(b.id) ?? 0;
+        return idB - idA;
+      });
+  }
+
   function updateState(state, options = {}) {
     if (!state || typeof state !== "object") throw new Error("BLIP returned an invalid initial state.");
     const preserveMeta = Boolean(options.preserveMeta);
     latestScan = state.latest_scan !== undefined ? (state.latest_scan || null) : (preserveMeta ? latestScan : null);
     devices = Array.isArray(latestScan && latestScan.devices) ? latestScan.devices.slice() : [];
-    if (Array.isArray(state.history)) scanHistory = state.history.slice();
+    if (Array.isArray(state.history)) scanHistory = sortScansNewestFirst(state.history);
     else if (!preserveMeta) scanHistory = latestScan ? [latestScan] : [];
     if (state.action_plan !== undefined) actionPlan = state.action_plan || {};
     else if (!preserveMeta) actionPlan = {};
@@ -430,9 +444,15 @@
     } else if (!preserveMeta) {
       latestScanComparison = null;
     }
-    const nextScanId = latestScan ? (latestScan.scan_id ?? latestScan.id ?? null) : null;
-    if (!preserveMeta || !selectedReportScanId || !scanHistory.some((entry) => scanKeyOf(entry) === String(selectedReportScanId))) {
-      selectedReportScanId = nextScanId;
+    const newestEntry = scanHistory[0] || latestScan;
+    const nextScanId = newestEntry ? scanKeyOf(newestEntry) : null;
+    if (
+      options.selectLatestReport
+      || !preserveMeta
+      || !selectedReportScanId
+      || !scanHistory.some((entry) => scanKeyOf(entry) === String(selectedReportScanId))
+    ) {
+      selectedReportScanId = nextScanId || null;
     }
     selectedReportData = null;
     if (!preserveMeta || state.oui_built !== undefined) {
@@ -2566,7 +2586,13 @@
   function renderReports() {
     const emptyState = document.getElementById("reports-empty-state");
     const workspace = document.getElementById("reports-workspace");
-    const entries = scanHistory.length ? scanHistory : (latestScan ? [latestScan] : []);
+    if (isScanning) {
+      if (emptyState) emptyState.hidden = true;
+      if (workspace) workspace.hidden = true;
+      updateToolbarAvailability();
+      return;
+    }
+    const entries = sortScansNewestFirst(scanHistory.length ? scanHistory : (latestScan ? [latestScan] : []));
     const hasReports = entries.length > 0;
     if (emptyState) emptyState.hidden = hasReports;
     if (workspace) workspace.hidden = !hasReports;
@@ -2944,6 +2970,11 @@
     const workspace = document.getElementById("security-workspace");
     const groupsContainer = document.getElementById("security-severity-groups");
     updateToolbarAvailability();
+    if (isScanning) {
+      if (emptyState) emptyState.hidden = true;
+      if (workspace) workspace.hidden = true;
+      return;
+    }
 
     if (!latestScan) {
       if (emptyState) emptyState.hidden = false;
@@ -3213,14 +3244,15 @@
   }
 
   function setScanRunning(running) {
-    document.body.classList.toggle("is-scanning", running);
+    isScanning = Boolean(running);
+    document.body.classList.toggle("is-scanning", isScanning);
     const statusbarIdle = document.getElementById("statusbar-idle");
-    if (statusbarIdle) statusbarIdle.hidden = running;
-    document.getElementById("scan-progress").hidden = !running;
-    document.getElementById("cancel-scan-button").hidden = !running;
-    document.getElementById("scan-button").disabled = running;
-    document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !running; });
-    if (running) {
+    if (statusbarIdle) statusbarIdle.hidden = isScanning;
+    document.getElementById("scan-progress").hidden = !isScanning;
+    document.getElementById("cancel-scan-button").hidden = !isScanning;
+    document.getElementById("scan-button").disabled = isScanning;
+    document.querySelectorAll("[data-skeleton]").forEach((element) => { element.hidden = !isScanning; });
+    if (isScanning) {
       ["reports-empty-state", "reports-workspace", "security-empty-state", "security-workspace"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.hidden = true;
@@ -3249,9 +3281,12 @@
 
   function handleScanComplete(payload) {
     setScanRunning(false);
-    if (payload.latest_scan) {
+    if (payload && payload.latest_scan) {
       securityResults.clear();
-      updateState(payload, { preserveMeta: true });
+      const completedId = payload.scan_id ? String(payload.scan_id) : (scanKeyOf(payload.latest_scan) || null);
+      selectedReportScanId = completedId;
+      selectedReportData = null;
+      updateState(payload, { preserveMeta: true, selectLatestReport: true });
     }
     const cancelled = Boolean(payload.cancelled);
     setConnectionStatus(cancelled ? "Scan stopped" : "Scan complete", cancelled ? "warn" : "ok");
@@ -4001,6 +4036,7 @@
         selectedReportData = null;
         selectedSecurityFindingKey = "";
         latestScanComparison = null;
+        setScanRunning(false);
         setLiveWatchState(false);
         document.querySelectorAll(".troubleshoot-step").forEach((step) => {
           step.classList.remove("is-complete", "is-failed", "is-limited");

@@ -2318,10 +2318,20 @@ body.is-scanning .empty-state-overlay {
    In-Place Skeleton Shimmer During Active Scans
    ========================================================================== */
 
+body.is-scanning .score-card > :not(.card-heading):not(.card-skeleton),
+body.is-scanning .radar-card > :not(.card-heading):not(.card-skeleton),
+body.is-scanning .trend-card > :not(.card-heading):not(.card-skeleton),
+body.is-scanning .insights-card > :not(.card-heading):not(.card-skeleton),
+body.is-scanning .devices-surface > :not(.devices-skeleton),
+body.is-scanning #reports-empty-state,
+body.is-scanning #reports-workspace,
+body.is-scanning #security-empty-state,
+body.is-scanning #security-workspace {
+  display: none !important;
+}
+
 .card-skeleton {
-  position: absolute;
-  inset: 56px var(--card-padding) var(--card-padding);
-  z-index: 3;
+  position: relative;
   display: grid;
   gap: var(--space-3);
   align-content: start;
@@ -2330,14 +2340,12 @@ body.is-scanning .empty-state-overlay {
 }
 
 .radar-card .card-skeleton {
-  inset: 56px var(--card-padding) var(--card-padding);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
 .devices-surface .devices-skeleton {
-  inset: 31px 0 0 0;
   gap: 0;
   padding: 0;
   overflow: hidden;
