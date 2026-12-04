@@ -796,3 +796,215 @@ def test_trend_points_track_latency_across_scans_and_clear_results(tmp_path) -> 
     assert empty_state["trend_points"] == []
     assert empty_state["nicknames"] == {}
     assert empty_state["expected_findings"] == []
+
+
+def test_cross_feature_sync_ports_expected_rename_troubleshoot_and_reports(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    database = DatabaseManager(tmp_path / "sync.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router.local",
+                "mac_address": "00:11:22:33:44:55",
+                "device_role": "Main Router",
+                "avg_latency_ms": 2,
+                "max_latency_ms": 4,
+                "packet_loss_pct": 0,
+                "status": "Healthy",
+                "open_ports": [],
+            }
+        ],
+        scan_id="scan-sync",
+        health_score=55,
+        avg_latency=2.0,
+        packet_loss=0.0,
+        wan_reachable=False,
+        dns_resolved=False,
+        fault_layer="isp",
+    )
+
+    port_scan_done = threading.Event()
+    port_payloads: list[dict[str, object]] = []
+    troubleshoot_done = threading.Event()
+    troubleshoot_payloads: list[dict[str, object]] = []
+
+    def capture_emit(_controller, event_name: str, payload: dict[str, object]) -> None:
+        if event_name == "blip:port-scan-complete":
+            port_payloads.append(payload)
+            port_scan_done.set()
+        elif event_name == "blip:troubleshoot-complete":
+            troubleshoot_payloads.append(payload)
+            troubleshoot_done.set()
+
+    monkeypatch.setattr(web_api_module._ApiController, "_emit", capture_emit)
+    monkeypatch.setattr(web_api_module, "scan_ports", lambda _ip: [23])
+    monkeypatch.setattr(
+        web_api_module,
+        "run_quick_troubleshoot",
+        lambda: {
+            "fault_layer": "none",
+            "verdict_title": "Your connection looks healthy",
+            "explanation": "The local adapter, gateway, internet probe, and DNS check all responded.",
+            "recommended_actions": ["No action is needed."],
+            "hops": {
+                "adapter": {"connected": True, "interface": "Wi-Fi", "ip_address": "192.168.1.10"},
+                "gateway": {"ip_address": "192.168.1.1", "reachable": True, "avg_latency_ms": 2.0},
+                "internet": {"ip_address": "1.1.1.1", "reachable": True, "avg_latency_ms": 14.0},
+                "dns": {"hostname": "google.com", "resolved": True, "ip_address": "142.250.72.14"},
+            },
+        },
+    )
+
+    html_export = tmp_path / "synced.html"
+    pdf_export = tmp_path / "synced.pdf"
+    monkeypatch.setattr(
+        web_window,
+        "save_file_dialog",
+        lambda ext: {"status": "selected", "path": str(pdf_export if ext == "pdf" else html_export)},
+    )
+    copied_texts: list[str] = []
+    monkeypatch.setattr(
+        web_api_module._ApiController,
+        "_copy_to_clipboard",
+        staticmethod(lambda text: copied_texts.append(text)),
+    )
+
+    api = BlipWebApi(database)
+    try:
+        # 1) Initial LAN OK + WAN down baseline caps score and blocks readiness.
+        initial = api.get_initial_state()
+        assert initial["action_plan"]["health"]["score"] <= 55
+        assert initial["action_plan"]["health"]["label"] == "Fair"
+        assert initial["action_plan"]["health"]["activity_readiness"]["web_browsing"]["status"] == "Not ready"
+
+        # 2) Troubleshoot finding WAN back online restores health & readiness everywhere.
+        assert api.run_troubleshoot() == {"status": "started"}
+        assert troubleshoot_done.wait(timeout=3)
+        troubleshoot_state = troubleshoot_payloads[0]["state"]
+        assert troubleshoot_state["action_plan"]["health"]["score"] >= 90
+        assert troubleshoot_state["action_plan"]["health"]["label"] == "Excellent"
+        assert troubleshoot_state["action_plan"]["health"]["activity_readiness"]["web_browsing"]["status"] == "Ready"
+        assert database.latest_scan()["wan_reachable"] == 1
+
+        # 3) Port scan finding Telnet (port 23) drops Security axis and adds finding.
+        assert api.scan_device_ports("192.168.1.1") == {"status": "started", "target": "192.168.1.1"}
+        assert port_scan_done.wait(timeout=3)
+        port_state = port_payloads[0]["state"]
+        assert port_state["radar_axes"]["security"] < 100
+        telnet_finding = next(
+            item for item in port_state["security_findings"] if item.get("port") == 23
+        )
+        assert telnet_finding["expected"] is False
+
+        # 4) Marking port 23 as expected restores Security axis & clears active Telnet risk.
+        expected_result = api.mark_finding_expected(telnet_finding["key"], True)
+        assert expected_result["status"] == "ok"
+        assert expected_result["state"]["radar_axes"]["security"] == 100
+        assert not any("Telnet" in action for action in expected_result["state"]["action_plan"]["top_actions"])
+
+        # Re-open unexpected status so Security + Insights + Reports all reflect the device name.
+        api.mark_finding_expected(telnet_finding["key"], False)
+
+        # 5) Rename device -> propagates to Devices, Security findings, and Reports.
+        renamed = api.rename_device("00:11:22:33:44:55", "Living Room Gateway")
+        assert renamed["status"] == "saved"
+        assert renamed["devices"][0]["nickname"] == "Living Room Gateway"
+        assert any(
+            "Living Room Gateway" in item["title"]
+            for item in renamed["security_findings"]
+            if item.get("port") == 23
+        )
+
+        # 6) Dashboard, web_api report, HTML, PDF, and support summary agree on metrics & score.
+        final_state = api.get_initial_state()
+        report = api.get_scan_report()
+        expected_score = final_state["action_plan"]["health"]["score"]
+        expected_label = final_state["action_plan"]["health"]["label"]
+
+        assert report["status"] == "ok"
+        assert report["action_plan"]["health"]["score"] == expected_score
+        assert report["action_plan"]["health"]["label"] == expected_label
+        assert report["stats"]["average_latency_ms"] == 2.0
+        assert report["stats"]["max_latency_ms"] == 4.0
+        assert report["stats"]["average_packet_loss"] == 0.0
+        assert report["scan"]["devices"][0]["nickname"] == "Living Room Gateway"
+
+        assert api.export_html()["status"] == "saved"
+        assert api.export_pdf()["status"] == "saved"
+        summary_res = api.copy_support_summary()
+        assert summary_res["status"] == "copied"
+
+        html_text = html_export.read_text(encoding="utf-8")
+        summary_text = copied_texts[0]
+        assert f"{expected_score}" in html_text
+        assert expected_label in html_text
+        assert "Living Room Gateway" in html_text
+        assert f"Health score: {expected_score}/100 ({expected_label})" in summary_text
+        assert "Avg 2 ms | Max 4 ms | Loss 0%" in summary_text
+        assert "Living Room Gateway" in summary_text
+        assert pdf_export.read_bytes().startswith(b"%PDF-")
+    finally:
+        api.shutdown()
+
+
+def test_ping_single_device_resolves_gateway_alias_and_reports_unreachable_or_non_private(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(
+        web_api_module,
+        "get_local_network_info",
+        lambda: SimpleNamespace(
+            ip_address="192.168.254.103",
+            subnet="192.168.254.0/24",
+            interface="Wi-Fi",
+        ),
+    )
+    monkeypatch.setattr(web_api_module, "get_default_gateway", lambda: "192.168.254.254")
+    monkeypatch.setattr(
+        web_api_module,
+        "ping_metrics",
+        lambda address, count=4: (
+            {
+                "ip_address": address,
+                "avg_latency_ms": 3.0,
+                "max_latency_ms": 4.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+            }
+            if address == "192.168.254.254"
+            else {
+                "ip_address": address,
+                "avg_latency_ms": None,
+                "max_latency_ms": None,
+                "packet_loss_pct": 100.0,
+                "status": "Unreachable",
+            }
+        ),
+    )
+
+    api = BlipWebApi(DatabaseManager(tmp_path / "ping.db"))
+    try:
+        gw_res = api.ping_single_device("Main Router")
+        assert gw_res["status"] == "ok"
+        assert gw_res["ip_address"] == "192.168.254.254"
+        assert gw_res["reachable"] is True
+        assert gw_res["host_status"] == "Healthy"
+
+        unreachable_res = api.ping_single_device("192.168.254.99")
+        assert unreachable_res["status"] == "ok"
+        assert unreachable_res["ip_address"] == "192.168.254.99"
+        assert unreachable_res["reachable"] is False
+        assert unreachable_res["host_status"] == "Unreachable"
+        assert unreachable_res["packet_loss_pct"] == 100.0
+        assert "did not respond" in unreachable_res["message"]
+
+        public_res = api.ping_single_device("8.8.8.8")
+        assert public_res["status"] == "error"
+        assert "private IPv4" in public_res["message"]
+    finally:
+        api.shutdown()

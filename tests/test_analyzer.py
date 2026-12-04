@@ -3,6 +3,7 @@ from blip.core.analyzer import (
     calculate_network_health,
     calculate_statistics,
     classify_status,
+    evaluate_scan_ground_truth,
     flag_new_devices,
     generate_action_plan,
     security_recommendations,
@@ -196,3 +197,108 @@ def test_generate_action_plan_reports_first_baseline_and_metric_trend() -> None:
     )
     assert "Average latency improved" in compared["trend_summary"]
     assert "Packet loss improved" in compared["trend_summary"]
+
+
+def test_empty_device_list_scores_zero_poor_and_not_ready() -> None:
+    truth = evaluate_scan_ground_truth([])
+
+    assert truth["health"]["score"] == 0
+    assert truth["health"]["label"] == "Poor"
+    assert truth["health"]["tone"] == "bad"
+    assert truth["summary"]["avg_latency_ms"] is None
+    assert truth["summary"]["max_latency_ms"] is None
+    assert all(
+        item["status"] == "Not ready"
+        for item in truth["health"]["activity_readiness"].values()
+    )
+
+
+def test_all_unreachable_devices_preserve_none_latency_and_score_zero() -> None:
+    truth = evaluate_scan_ground_truth(
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "avg_latency_ms": None,
+                "max_latency_ms": None,
+                "packet_loss_pct": 100,
+                "status": "Unreachable",
+            },
+            {
+                "ip_address": "192.168.1.2",
+                "avg_latency_ms": 0,
+                "max_latency_ms": 0,
+                "packet_loss_pct": 100,
+                "status": "Unreachable",
+            },
+        ]
+    )
+
+    assert truth["health"]["score"] == 0
+    assert truth["health"]["label"] == "Poor"
+    assert truth["health"]["tone"] == "bad"
+    assert truth["summary"]["avg_latency_ms"] is None
+    assert truth["summary"]["max_latency_ms"] is None
+    assert truth["summary"]["packet_loss_pct"] == 100.0
+    assert all(
+        item["status"] == "Not ready"
+        for item in truth["health"]["activity_readiness"].values()
+    )
+
+
+def test_self_only_scan_is_capped_and_explains_missing_peers() -> None:
+    truth = evaluate_scan_ground_truth(
+        [
+            {
+                "ip_address": "192.168.1.10",
+                "device_role": "This PC",
+                "avg_latency_ms": 1.0,
+                "max_latency_ms": 1.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+            }
+        ]
+    )
+
+    assert truth["health"]["score"] <= 45
+    assert truth["health"]["score"] < 100
+    assert truth["health"]["label"] == "Poor"
+    assert truth["health"]["capped_reason"] == "self_only"
+    assert truth["health"]["is_self_only"] is True
+    assert "only this pc responded" in truth["health"]["verdict"].lower()
+    assert any("only this pc responded" in item.lower() for item in truth["insights"])
+    assert all(
+        item["status"] == "Not ready"
+        for item in truth["health"]["activity_readiness"].values()
+    )
+
+
+def test_lan_ok_wan_down_caps_score_marks_readiness_not_ready_and_explains_cause() -> None:
+    truth = evaluate_scan_ground_truth(
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "device_role": "Main Router",
+                "avg_latency_ms": 2.0,
+                "max_latency_ms": 2.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+            }
+        ],
+        wan_status={
+            "internet_reachable": False,
+            "dns_resolved": False,
+            "fault_layer": "isp",
+        },
+    )
+
+    assert truth["health"]["score"] <= 55
+    assert truth["health"]["label"] not in {"Excellent", "Good"}
+    assert truth["health"]["label"] == "Fair"
+    assert truth["health"]["capped_reason"] == "wan_offline"
+    for activity in ("video_calls", "online_gaming", "hd_streaming", "web_browsing"):
+        readiness = truth["health"]["activity_readiness"][activity]
+        assert readiness["status"] == "Not ready"
+        assert "No internet connection (LAN only)" in readiness["reason"]
+    assert "router responded" in truth["health"]["verdict"].lower()
+    assert "no internet connection" in truth["health"]["verdict"].lower()
+    assert any("no internet connection" in item.lower() for item in truth["insights"])

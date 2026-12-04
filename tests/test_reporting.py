@@ -167,3 +167,90 @@ def test_default_report_filename_includes_date_and_time() -> None:
     moment = datetime(2026, 12, 3, 1, 57, 24)
     assert default_report_filename("pdf", moment) == "blip_report_2026-12-03_01-57-24.pdf"
     assert default_report_filename("HTML", moment) == "blip_report_2026-12-03_01-57-24.html"
+
+
+def test_all_unreachable_report_renders_dash_never_zero_ms(tmp_path) -> None:
+    devices = [
+        {
+            "hostname": "router.local",
+            "ip_address": "192.168.1.1",
+            "mac_address": "00:11:22:33:44:55",
+            "avg_latency_ms": None,
+            "max_latency_ms": None,
+            "packet_loss_pct": 100,
+            "status": "Unreachable",
+            "open_ports": [],
+        }
+    ]
+    plan = generate_action_plan(devices)
+    html_out = tmp_path / "unreachable.html"
+    pdf_out = tmp_path / "unreachable.pdf"
+
+    generate_html_report(
+        devices,
+        html_out,
+        network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
+        action_plan=plan,
+        troubleshoot_result={},
+    )
+    generate_pdf_report(
+        devices,
+        pdf_out,
+        network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
+        action_plan=plan,
+        troubleshoot_result={},
+    )
+    summary = format_support_summary({"devices": devices}, plan, {})
+
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "Poor" in html_text
+    assert "Avg 0 ms" not in html_text
+    assert "0 ms" not in summary.split("GLOSSARY")[0]
+    assert "Health score: 0/100 (Poor)" in summary
+    assert "Avg — | Max — | Loss 100%" in summary
+    assert pdf_out.read_bytes().startswith(b"%PDF-")
+
+
+def test_lan_ok_wan_down_report_shows_capped_fair_score_and_not_ready(tmp_path) -> None:
+    devices = [
+        {
+            "hostname": "router.local",
+            "device_role": "Main Router",
+            "ip_address": "192.168.1.1",
+            "mac_address": "00:11:22:33:44:55",
+            "avg_latency_ms": 2,
+            "max_latency_ms": 4,
+            "packet_loss_pct": 0,
+            "status": "Healthy",
+            "open_ports": [],
+        }
+    ]
+    wan_down = {"internet_reachable": False, "dns_resolved": False, "fault_layer": "isp"}
+    plan = generate_action_plan(devices, wan_status=wan_down)
+    html_out = tmp_path / "wan-down.html"
+    pdf_out = tmp_path / "wan-down.pdf"
+
+    generate_html_report(
+        devices,
+        html_out,
+        network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
+        action_plan=plan,
+        troubleshoot_result={},
+    )
+    generate_pdf_report(
+        devices,
+        pdf_out,
+        network_info={"ip_address": "192.168.1.10", "subnet": "192.168.1.0/24"},
+        action_plan=plan,
+        troubleshoot_result={},
+    )
+    summary = format_support_summary({"devices": devices}, plan, {})
+
+    assert plan["health"]["score"] <= 55
+    assert plan["health"]["label"] == "Fair"
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "Not ready" in html_text
+    assert "No internet connection detected" in html_text
+    assert "Your router responded, but no internet connection was detected." in html_text
+    assert f"Health score: {plan['health']['score']}/100 (Fair)" in summary
+    assert pdf_out.read_bytes().startswith(b"%PDF-")

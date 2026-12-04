@@ -974,11 +974,11 @@ class _ApiController:
     @staticmethod
     def _private_target(target: str) -> str:
         # Enforce the private IPv4 safety boundary on Live Watch, ping, and port scans at the bridge.
-        if not isinstance(target, str):
+        if not isinstance(target, str) or not target.strip():
             raise ValueError("Choose a valid private IPv4 address.")
-        target = target.strip()
-        match = re.search(r"((?:\d{1,3}\.){3}\d{1,3})\s*$", target)
-        candidate = match.group(1) if match else target
+        cleaned = target.strip()
+        matches = re.findall(r"(?<![\d.])((?:\d{1,3}\.){3}\d{1,3})(?![\d.])", cleaned)
+        candidate = matches[-1] if matches else cleaned
         try:
             address = ipaddress.ip_address(candidate)
         except (TypeError, ValueError) as exc:
@@ -994,12 +994,25 @@ class _ApiController:
             raise ValueError("Live Watch is restricted to private IPv4 addresses.")
         return str(address)
 
+    def _resolve_private_target(self, target: str) -> str:
+        if isinstance(target, str) and target.strip().casefold() in {
+            "gateway",
+            "router",
+            "main router",
+            "default gateway",
+        }:
+            gateway_ip = str(self._current_network_info().get("gateway_ip") or "").strip()
+            if not gateway_ip:
+                raise ValueError("Main router gateway IP could not be detected yet.")
+            return self._private_target(gateway_ip)
+        return self._private_target(target)
+
     def start_live_watch(
         self, target: str, interval_sec: float = 1.0
     ) -> dict[str, object]:
         """Start a rolling ping monitor (1s or 2s interval) for a private LAN target."""
         try:
-            address = self._private_target(target)
+            address = self._resolve_private_target(target)
         except ValueError as exc:
             return {"status": "error", "message": str(exc)}
         parsed_interval = _number(interval_sec)
@@ -1093,7 +1106,7 @@ class _ApiController:
             if self._closed:
                 return {"status": "closed"}
         try:
-            address = self._private_target(ip)
+            address = self._resolve_private_target(ip)
         except ValueError as exc:
             return {"status": "error", "message": str(exc)}
         try:
@@ -1106,15 +1119,20 @@ class _ApiController:
         loss_pct = _metric_value(result, "packet_loss_pct", "packet_loss")
         resolved_loss = 100.0 if loss_pct is None and avg_ms is None else (loss_pct or 0.0)
         host_status = classify_status(avg_ms, resolved_loss)
-        return {
+        reachable = avg_ms is not None and resolved_loss < 100.0
+        payload: dict[str, object] = {
             "status": "ok",
             "ip_address": address,
             "avg_latency_ms": avg_ms,
             "max_latency_ms": max_ms,
             "packet_loss_pct": resolved_loss,
             "host_status": host_status,
+            "reachable": reachable,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        if not reachable:
+            payload["message"] = f"{address} did not respond (100% packet loss)."
+        return payload
 
     def stop_live_watch(self) -> dict[str, object]:
         """Stop the active Live Watch loop."""

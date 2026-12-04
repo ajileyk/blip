@@ -177,6 +177,34 @@ def test_ping_host_returns_none_on_windows_unreachable_exit_zero(monkeypatch) ->
     assert scanner.ping_host("192.168.1.99", timeout=0.25) is None
 
 
+def test_ping_host_parses_windows_sub_millisecond_latency(monkeypatch) -> None:
+    def icmp_ping(*_args, **_kwargs):
+        raise PermissionError("ICMP requires permission")
+
+    def run(_command, **_kwargs):
+        return SimpleNamespace(
+            returncode=0,
+            stdout="Reply from 192.168.1.1: bytes=32 time<1ms TTL=64",
+        )
+
+    monkeypatch.setattr(scanner, "icmp_ping", icmp_ping)
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+
+    latency = scanner.ping_host("192.168.1.1", timeout=0.25)
+    assert latency is not None
+    assert 0.0 < latency <= 1.0
+
+
+def test_ping_metrics_keeps_unreachable_latencies_none(monkeypatch) -> None:
+    monkeypatch.setattr(scanner, "ping_host", lambda *_args, **_kwargs: None)
+
+    metrics = scanner.ping_metrics("192.168.1.44", count=2, timeout=0.25)
+    assert metrics["avg_latency_ms"] is None
+    assert metrics["max_latency_ms"] is None
+    assert metrics["packet_loss_pct"] == 100.0
+    assert metrics["status"] == "Unreachable"
+
+
 @pytest.mark.parametrize("target", ["8.8.8.8", "127.0.0.1", "169.254.10.20"])
 def test_scan_ports_rejects_non_private_lan_ip(target: str) -> None:
     with pytest.raises(ValueError, match="private IPv4"):

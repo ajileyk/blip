@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from .oui_lookup import lookup_vendor, lookup_vendor_info
 
 logger = logging.getLogger(__name__)
+_GATEWAY_PROBE_STATE = threading.local()
 
 try:
     import psutil
@@ -123,10 +124,14 @@ def get_local_network_info() -> NetworkInfo:
         return str(candidate) if candidate is not None else None
 
     route_ip = route_local_ip("1.1.1.1")
-    if route_ip is None:
+    if route_ip is None and not getattr(_GATEWAY_PROBE_STATE, "active", False):
         from .troubleshooter import get_default_gateway
 
-        gateway = get_default_gateway()
+        _GATEWAY_PROBE_STATE.active = True
+        try:
+            gateway = get_default_gateway()
+        finally:
+            _GATEWAY_PROBE_STATE.active = False
         if gateway is not None:
             route_ip = route_local_ip(gateway)
 

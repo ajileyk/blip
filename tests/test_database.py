@@ -192,3 +192,54 @@ def test_clear_all_data_removes_scans_devices_profiles_and_findings(tmp_path) ->
     assert database.get_nicknames() == {}
     assert database.get_known_macs() == set()
     assert database.get_expected_findings() == []
+
+
+def test_save_all_unreachable_scan_preserves_none_latencies_and_wan_updates(tmp_path) -> None:
+    database = DatabaseManager(tmp_path / "unreachable.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router",
+                "mac_address": "00:11:22:33:44:55",
+                "avg_latency_ms": None,
+                "max_latency_ms": None,
+                "packet_loss_pct": 100,
+                "status": "Unreachable",
+                "open_ports": [],
+            }
+        ],
+        scan_id="scan-down",
+        health_score=0,
+        avg_latency=None,
+        packet_loss=100.0,
+        wan_reachable=False,
+        dns_resolved=False,
+        fault_layer="isp",
+    )
+
+    latest = database.latest_scan()
+    assert latest is not None
+    assert latest["health_score"] == 0
+    assert latest["avg_latency"] is None
+    assert latest["packet_loss"] == 100.0
+    assert latest["wan_reachable"] == 0
+    assert latest["dns_resolved"] == 0
+    assert latest["fault_layer"] == "isp"
+    assert latest["devices"][0]["avg_latency"] is None
+    assert latest["devices"][0]["max_latency"] is None
+
+    assert database.update_scan_ground_truth(
+        "scan-down",
+        health_score=98,
+        wan_reachable=True,
+        dns_resolved=True,
+        fault_layer="none",
+    )
+    updated = database.latest_scan()
+    assert updated is not None
+    assert updated["health_score"] == 98
+    assert updated["wan_reachable"] == 1
+    assert updated["dns_resolved"] == 1
+    assert updated["fault_layer"] == "none"
