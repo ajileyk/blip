@@ -11,6 +11,7 @@ BUTTONS = {
     "got_it": "Got it",
     "start": "Start",
     "check_security": "Check security",
+    "rescan_ports": "Rescan ports",
     "try_again": "Try again",
     "scan_again": "Scan again",
     "choose_folder": "Choose folder",

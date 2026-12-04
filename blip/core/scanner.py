@@ -450,3 +450,96 @@ def scan_ports(
     with ThreadPoolExecutor(max_workers=min(max_workers, len(selected_ports))) as executor:
         found = [result for result in executor.map(check, selected_ports) if result is not None]
     return sorted(found)
+
+
+def scan_all_device_ports(
+    devices: list[dict[str, object]],
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+    timeout: float = 0.45,
+    max_workers: int = 8,
+) -> dict[str, list[int]]:
+    """Concurrently scan common TCP ports across reachable private devices."""
+    targets: list[tuple[dict[str, object], str]] = []
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        raw_status = str(device.get("status") or "").strip().lower()
+        raw_loss = device.get("packet_loss_pct", device.get("packet_loss"))
+        loss_unreachable = False
+        if raw_loss is not None and not isinstance(raw_loss, bool):
+            try:
+                loss_unreachable = float(raw_loss) >= 100.0
+            except (TypeError, ValueError):
+                loss_unreachable = False
+        if device.get("host_up") is False or raw_status == "unreachable" or loss_unreachable:
+            device.setdefault("open_ports", [])
+            continue
+        ip_address = str(device.get("ip_address") or "").strip()
+        if not ip_address:
+            device.setdefault("open_ports", [])
+            continue
+        targets.append((device, ip_address))
+
+    if not targets or (cancel_event is not None and cancel_event.is_set()):
+        return {}
+
+    results: dict[str, list[int]] = {}
+    total = len(targets)
+    completed = 0
+    workers = min(max(1, max_workers), total)
+    target_iter = iter(targets)
+    executor = ThreadPoolExecutor(max_workers=workers)
+    futures: dict[Future[list[int]], tuple[dict[str, object], str]] = {}
+    cancelled = False
+
+    def _scan_one(ip: str) -> list[int]:
+        try:
+            return scan_ports(ip, timeout=timeout)
+        except (OSError, ValueError):
+            return []
+
+    def submit_next() -> bool:
+        if cancel_event is not None and cancel_event.is_set():
+            return False
+        try:
+            item = next(target_iter)
+        except StopIteration:
+            return False
+        future = executor.submit(_scan_one, item[1])
+        futures[future] = item
+        return True
+
+    try:
+        for _ in range(workers):
+            if not submit_next():
+                break
+        while futures:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
+            finished, _ = wait(futures, timeout=0.1, return_when=FIRST_COMPLETED)
+            for future in finished:
+                device, ip_address = futures.pop(future)
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    continue
+                ports = sorted(future.result())
+                device["open_ports"] = ports
+                results[ip_address] = ports
+                completed += 1
+                if progress_cb is not None:
+                    try:
+                        progress_cb(completed, total, ip_address)
+                    except RuntimeError:
+                        logger.exception("Port sweep progress callback failed")
+                submit_next()
+    finally:
+        if cancelled:
+            for future in futures:
+                future.cancel()
+            executor.shutdown(wait=False, cancel_futures=True)
+        else:
+            executor.shutdown(wait=True)
+
+    return results

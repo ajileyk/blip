@@ -8,7 +8,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterable, Iterator, Mapping
 import uuid
 
 
@@ -512,6 +512,57 @@ class DatabaseManager:
                 (encoded, target_row_id, cleaned_ip),
             )
             return cursor.rowcount > 0
+
+    def update_scan_device_ports(
+        self,
+        ports_by_ip: Mapping[str, Iterable[int]],
+        scan_id: str | int | None = None,
+    ) -> int:
+        """Persist updated open_ports across multiple IPs for one scan in a single transaction."""
+        if not ports_by_ip:
+            return 0
+        self.initialize()
+        updated_rows = 0
+        with self._session() as connection:
+            target_row_id: int | None = None
+            if scan_id is not None and str(scan_id).strip():
+                identifier = str(scan_id).strip()
+                row = connection.execute(
+                    "SELECT id FROM scans WHERE scan_id = ? ORDER BY id DESC LIMIT 1",
+                    (identifier,),
+                ).fetchone()
+                if row is None and identifier.isdigit():
+                    row = connection.execute(
+                        "SELECT id FROM scans WHERE id = ? LIMIT 1",
+                        (int(identifier),),
+                    ).fetchone()
+                if row is not None:
+                    target_row_id = int(row["id"])
+            else:
+                row = connection.execute(
+                    "SELECT id FROM scans ORDER BY COALESCE(timestamp, started_at) DESC, id DESC LIMIT 1"
+                ).fetchone()
+                if row is not None:
+                    target_row_id = int(row["id"])
+            if target_row_id is None:
+                return 0
+            for raw_ip, raw_ports in ports_by_ip.items():
+                cleaned_ip = str(raw_ip or "").strip()
+                if not cleaned_ip:
+                    continue
+                cleaned_ports = sorted(
+                    {
+                        int(p)
+                        for p in raw_ports
+                        if isinstance(p, int) and not isinstance(p, bool) and 0 < p <= 65535
+                    }
+                )
+                cursor = connection.execute(
+                    "UPDATE devices SET open_ports = ? WHERE scan_id = ? AND ip_address = ?",
+                    (json.dumps(cleaned_ports), target_row_id, cleaned_ip),
+                )
+                updated_rows += cursor.rowcount
+        return updated_rows
 
     def update_scan_ground_truth(
         self,

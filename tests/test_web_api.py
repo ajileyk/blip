@@ -1008,3 +1008,203 @@ def test_ping_single_device_resolves_gateway_alias_and_reports_unreachable_or_no
         assert "private IPv4" in public_res["message"]
     finally:
         api.shutdown()
+
+
+def test_scan_worker_runs_port_sweep_and_syncs_dashboard_security_and_reports(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    database = DatabaseManager(tmp_path / "sweep.db")
+    api = BlipWebApi(database)
+    scan_done = threading.Event()
+    progress_messages: list[str] = []
+    completed_payloads: list[dict[str, object]] = []
+
+    def capture_emit(_controller, event_name: str, payload: dict[str, object]) -> None:
+        if event_name == "blip:scan-progress" and payload.get("message"):
+            progress_messages.append(str(payload["message"]))
+        elif event_name == "blip:scan-complete":
+            completed_payloads.append(payload)
+            scan_done.set()
+
+    def fake_port_sweep(devices, cancel_event=None, progress_cb=None, timeout=0.45):
+        out = {}
+        for dev in devices:
+            if dev.get("status") != "Unreachable":
+                ports = [23] if dev["ip_address"] == "192.168.1.5" else [80]
+                dev["open_ports"] = ports
+                out[dev["ip_address"]] = ports
+        if progress_cb is not None:
+            progress_cb(2, 2, "192.168.1.5")
+        return out
+
+    monkeypatch.setattr(web_api_module._ApiController, "_emit", capture_emit)
+    monkeypatch.setattr(
+        web_api_module,
+        "get_local_network_info",
+        lambda: SimpleNamespace(ip_address="192.168.1.10", subnet="192.168.1.0/24", gateway_ip="192.168.1.1"),
+    )
+    monkeypatch.setattr(
+        web_api_module,
+        "discover_devices",
+        lambda *_args, **_kwargs: [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router.local",
+                "mac_address": "00:11:22:33:44:01",
+                "device_role": "Main Router",
+                "avg_latency_ms": 2.0,
+                "max_latency_ms": 4.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+                "open_ports": [],
+            },
+            {
+                "ip_address": "192.168.1.5",
+                "hostname": "nas.local",
+                "mac_address": "00:11:22:33:44:05",
+                "device_role": "Local Device",
+                "avg_latency_ms": 4.0,
+                "max_latency_ms": 6.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+                "open_ports": [],
+            },
+            {
+                "ip_address": "192.168.1.20",
+                "hostname": "offline.local",
+                "mac_address": "00:11:22:33:44:20",
+                "device_role": "Local Device",
+                "avg_latency_ms": None,
+                "max_latency_ms": None,
+                "packet_loss_pct": 100.0,
+                "status": "Unreachable",
+                "open_ports": [],
+            },
+        ],
+    )
+    monkeypatch.setattr(web_api_module, "scan_all_device_ports", fake_port_sweep)
+    monkeypatch.setattr(
+        web_api_module,
+        "probe_wan_connectivity",
+        lambda: {"internet_reachable": True, "dns_resolved": True, "fault_layer": "none"},
+    )
+
+    try:
+        assert api.start_scan() == {"status": "started"}
+        assert scan_done.wait(timeout=3)
+        payload = completed_payloads[0]
+        assert any("Checking open ports on 2 active devices" in msg for msg in progress_messages)
+        devices_by_ip = {d["ip_address"]: d for d in payload["latest_scan"]["devices"]}
+        assert devices_by_ip["192.168.1.1"]["open_ports"] == [80]
+        assert devices_by_ip["192.168.1.5"]["open_ports"] == [23]
+        assert devices_by_ip["192.168.1.20"]["open_ports"] == []
+        assert payload["radar_axes"]["security"] < 100
+        assert any(f.get("port") == 23 and f.get("ip_address") == "192.168.1.5" for f in payload["security_findings"])
+        report = api.get_scan_report()
+        assert report["radar_axes"]["security"] == payload["radar_axes"]["security"]
+        assert report["action_plan"]["health"]["score"] == payload["action_plan"]["health"]["score"]
+    finally:
+        api.shutdown()
+
+
+def test_rescan_all_ports_and_recheck_device_port_update_ground_truth(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    database = DatabaseManager(tmp_path / "rescan.db")
+    database.save_scan(
+        "192.168.1.0/24",
+        [
+            {
+                "ip_address": "192.168.1.1",
+                "hostname": "router.local",
+                "mac_address": "00:11:22:33:44:01",
+                "device_role": "Main Router",
+                "avg_latency_ms": 2.0,
+                "max_latency_ms": 3.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+                "open_ports": [],
+            },
+            {
+                "ip_address": "192.168.1.10",
+                "hostname": "desktop.local",
+                "mac_address": "00:11:22:33:44:10",
+                "device_role": "Local Device",
+                "avg_latency_ms": 5.0,
+                "max_latency_ms": 7.0,
+                "packet_loss_pct": 0.0,
+                "status": "Healthy",
+                "open_ports": [],
+            },
+            {
+                "ip_address": "192.168.1.99",
+                "hostname": "sleeping.local",
+                "mac_address": "00:11:22:33:44:99",
+                "device_role": "Local Device",
+                "avg_latency_ms": None,
+                "max_latency_ms": None,
+                "packet_loss_pct": 100.0,
+                "status": "Unreachable",
+                "open_ports": [],
+            },
+        ],
+        scan_id="baseline",
+        health_score=95,
+        avg_latency=3.5,
+        packet_loss=0.0,
+        wan_reachable=True,
+        dns_resolved=True,
+        fault_layer="none",
+    )
+
+    scanned_ips: list[str] = []
+    port_map: dict[str, list[int]] = {"192.168.1.1": [], "192.168.1.10": [23]}
+
+    def fake_scan_ports(ip_address: str, ports=None, **_kwargs) -> list[int]:
+        scanned_ips.append(ip_address)
+        configured = port_map.get(ip_address, [])
+        if ports is not None:
+            return [p for p in configured if p in ports]
+        return list(configured)
+
+    monkeypatch.setattr("blip.core.scanner.scan_ports", fake_scan_ports)
+    monkeypatch.setattr(web_api_module, "scan_ports", fake_scan_ports)
+
+    api = BlipWebApi(database)
+    try:
+        # Full sweep skips Unreachable .99 and lowers Security axis due to port 23 on .10
+        full_res = api.rescan_all_ports()
+        assert full_res["status"] == "ok"
+        assert full_res["scanned_count"] == 2
+        assert "192.168.1.99" not in scanned_ips
+        assert full_res["scanned_ports"] == {"192.168.1.1": [], "192.168.1.10": [23]}
+        assert full_res["radar_axes"]["security"] < 100
+        assert any(f.get("port") == 23 for f in full_res["security_findings"])
+
+        # Filtered single-device rescan updates only target device
+        port_map["192.168.1.1"] = [80]
+        single_res = api.rescan_all_ports("192.168.1.1")
+        assert single_res["status"] == "ok"
+        assert single_res["scanned_ports"] == {"192.168.1.1": [80]}
+        by_ip = {d["ip_address"]: d for d in single_res["latest_scan"]["devices"]}
+        assert by_ip["192.168.1.1"]["open_ports"] == [80]
+        assert by_ip["192.168.1.10"]["open_ports"] == [23]
+
+        # Re-checking closed Telnet port restores Security axis and persists
+        port_map["192.168.1.10"] = []
+        recheck = api.recheck_device_port("192.168.1.10", 23)
+        assert recheck["status"] == "ok"
+        assert recheck["is_open"] is False
+        assert recheck["open_ports"] == []
+        assert not any(
+            f.get("port") == 23 and f.get("ip_address") == "192.168.1.10"
+            for f in recheck["state"]["security_findings"]
+        )
+
+        invalid = api.rescan_all_ports("8.8.8.8")
+        assert invalid["status"] == "error"
+        assert "private IPv4" in invalid["message"]
+    finally:
+        api.shutdown()

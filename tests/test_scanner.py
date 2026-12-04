@@ -331,3 +331,46 @@ def test_discovery_refreshes_arp_for_unknown_mac_and_rejects_multicast(monkeypat
     assert len(devices) == 1
     assert devices[0]["mac_address"] == "00:03:93:00:00:01"
     assert devices[0]["vendor"] == "Apple"
+
+
+def test_scan_all_device_ports_skips_unreachable_and_emits_progress(monkeypatch) -> None:
+    scanned_calls: list[str] = []
+
+    def fake_scan_ports(ip_address: str, **_kwargs) -> list[int]:
+        scanned_calls.append(ip_address)
+        return [80, 443] if ip_address == "192.168.1.1" else [22]
+
+    monkeypatch.setattr(scanner, "scan_ports", fake_scan_ports)
+    devices = [
+        {"ip_address": "192.168.1.1", "status": "Healthy", "packet_loss_pct": 0.0},
+        {"ip_address": "192.168.1.2", "status": "Slow", "packet_loss_pct": 0.0},
+        {"ip_address": "192.168.1.3", "status": "Unreachable", "packet_loss_pct": 100.0},
+        {"ip_address": "192.168.1.4", "status": "Healthy", "packet_loss_pct": 100.0},
+    ]
+    progress_events: list[tuple[int, int, str]] = []
+
+    result = scanner.scan_all_device_ports(
+        devices,
+        progress_cb=lambda completed, total, ip: progress_events.append((completed, total, ip)),
+    )
+
+    assert set(scanned_calls) == {"192.168.1.1", "192.168.1.2"}
+    assert result == {"192.168.1.1": [80, 443], "192.168.1.2": [22]}
+    assert devices[0]["open_ports"] == [80, 443]
+    assert devices[1]["open_ports"] == [22]
+    assert devices[2]["open_ports"] == []
+    assert devices[3]["open_ports"] == []
+    assert sorted(progress_events) == [(1, 2, progress_events[0][2]), (2, 2, progress_events[1][2])] or len(progress_events) == 2
+
+
+def test_scan_all_device_ports_stops_when_cancelled(monkeypatch) -> None:
+    monkeypatch.setattr(
+        scanner,
+        "scan_ports",
+        lambda *_args, **_kwargs: pytest.fail("cancelled port sweep must not scan hosts"),
+    )
+    cancel_event = threading.Event()
+    cancel_event.set()
+    devices = [{"ip_address": "192.168.1.1", "status": "Healthy", "packet_loss_pct": 0.0}]
+
+    assert scanner.scan_all_device_ports(devices, cancel_event=cancel_event) == {}

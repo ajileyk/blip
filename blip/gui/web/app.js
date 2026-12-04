@@ -464,7 +464,7 @@
       ["copy-summary-button", buttons.copy_summary],
       ["live-watch-start", buttons.start],
       ["dashboard-check-button", buttons.check_connection],
-      ["security-check-button", buttons.check_security],
+      ["security-check-button", buttons.rescan_ports || "Rescan ports"],
     ].forEach(([id, label]) => {
       const target = document.getElementById(id);
       const labelNode = target && (target.querySelector(".action-copy strong") || target.querySelector("span"));
@@ -494,7 +494,7 @@
     renderInsights();
     renderDevices();
     populateDeviceSelect("live-watch-target", "Select a scanned device", true);
-    populateDeviceSelect("security-device", "Choose a device");
+    populateDeviceSelect("security-device", "All devices");
     renderReports();
     renderSecurity();
     updateAlert();
@@ -1805,7 +1805,9 @@
     const ip = String(device.ip_address || "");
     const hasCached = securityResults.has(ip);
     const savedPorts = Array.isArray(device.open_ports) ? normalizePorts(device.open_ports) : [];
-    const ports = hasCached ? securityResults.get(ip) : (savedPorts.length ? savedPorts : null);
+    const ports = hasCached
+      ? securityResults.get(ip)
+      : ((isReachableDevice(device) && Array.isArray(device.open_ports)) || savedPorts.length ? savedPorts : null);
     list.replaceChildren();
     if (inspectorPendingPortIp && inspectorPendingPortIp === ip) {
       setPill(statePill, "Scanning", "info");
@@ -1819,7 +1821,7 @@
       setPill(statePill, "Not scanned", "neutral");
       const msg = document.createElement("p");
       msg.className = "inspector-muted";
-      msg.textContent = "Run Scan Ports to inspect open services on this device.";
+      msg.textContent = "Run Rescan ports to inspect open services on this device.";
       list.append(msg);
       return;
     }
@@ -2672,12 +2674,14 @@
     return findings;
   }
 
-  function renderSecurityNewDevices() {
+  function renderSecurityNewDevices(selectedIp = "") {
     const section = document.getElementById("security-new-devices");
     const list = document.getElementById("security-new-devices-list");
     const newPill = document.getElementById("security-new-pill");
     if (!section || !list) return;
-    const newDevices = devices.filter((device) => device.is_new);
+    const newDevices = devices.filter((device) => (
+      device.is_new && (!selectedIp || String(device.ip_address || "").trim() === selectedIp)
+    ));
     section.hidden = newDevices.length === 0;
     if (!newDevices.length) return;
     setText("new-device-heading", `New devices · ${newDevices.length}`);
@@ -2768,7 +2772,7 @@
     });
   }
 
-  function renderSecuritySummaryStrip(activeFindings) {
+  function renderSecuritySummaryStrip(activeFindings, selectedIp = "") {
     const highCount = activeFindings.filter((f) => f.severity === "High").length;
     const medCount = activeFindings.filter((f) => f.severity === "Medium").length;
     const infoCount = activeFindings.filter((f) => f.severity === "Info").length;
@@ -2776,11 +2780,14 @@
     setText("high-risk-count", String(highCount));
     setText("medium-risk-count", String(medCount));
     setText("info-risk-count", String(infoCount));
+    const idleLabel = selectedIp
+      ? `Filtered: ${deviceName(selectedIp)} (${selectedIp})`
+      : `${devices.length} ${pluralize(devices.length, "device")} checked`;
     setText(
       "security-devices-checked",
       pendingPortScan
-        ? `Checking ${pendingPortScan}…`
-        : `${devices.length} ${pluralize(devices.length, "device")} checked`,
+        ? `Checking ${pendingPortScan === "__all__" ? "all reachable devices" : pendingPortScan}…`
+        : idleLabel,
     );
     document.querySelectorAll("[data-security-filter]").forEach((btn) => {
       const active = (btn.dataset.securityFilter || "all") === securitySeverityFilter;
@@ -2947,14 +2954,18 @@
     if (workspace) workspace.hidden = false;
     if (!groupsContainer) return;
 
+    const selectedIp = String(document.getElementById("security-device")?.value || "").trim();
     const allFindings = buildSecurityFindings();
-    const activeFindings = allFindings.filter((item) => !item.expected);
-    const expectedList = allFindings.filter((item) => item.expected);
+    const visibleFindings = selectedIp
+      ? allFindings.filter((item) => String(item.ip || "").trim() === selectedIp)
+      : allFindings;
+    const activeFindings = visibleFindings.filter((item) => !item.expected);
+    const expectedList = visibleFindings.filter((item) => item.expected);
 
-    renderSecuritySummaryStrip(activeFindings);
-    renderSecurityNewDevices();
+    renderSecuritySummaryStrip(activeFindings, selectedIp);
+    renderSecurityNewDevices(selectedIp);
 
-    if (selectedSecurityFindingKey && !allFindings.some((item) => item.key === selectedSecurityFindingKey)) {
+    if (selectedSecurityFindingKey && !visibleFindings.some((item) => item.key === selectedSecurityFindingKey)) {
       selectedSecurityFindingKey = "";
     }
     if (!selectedSecurityFindingKey && activeFindings.length) {
@@ -2978,7 +2989,7 @@
     if (!groups.length && !expectedList.length) {
       const clearBox = document.createElement("div");
       clearBox.className = "insight-row insight-ok";
-      clearBox.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No matching findings. Choose a device in the top toolbar and click Check security to probe open ports.</span>`;
+      clearBox.innerHTML = `<span class="insight-symbol" aria-hidden="true">${icon("check-circle")}</span><span>No matching findings. Use Rescan ports in the top toolbar to run a fresh port check.</span>`;
       groupsContainer.append(clearBox);
     } else {
       groups.forEach((group) => {
@@ -2993,7 +3004,7 @@
       }
     }
 
-    renderSecurityDetailPanel(allFindings);
+    renderSecurityDetailPanel(visibleFindings);
   }
 
   async function toggleSelectedFindingExpected() {
@@ -3086,6 +3097,54 @@
   function deviceName(ip) {
     const device = devices.find((item) => item.ip_address === ip);
     return device ? resolveDeviceName(device) : ip;
+  }
+
+  async function rescanSecurityPorts(deviceIp = "") {
+    if (!latestScan) {
+      showHudToast("Run a network scan first", true);
+      return;
+    }
+    const cleanedIp = String(deviceIp || "").trim();
+    const btn = document.getElementById("security-check-button");
+    const labelSpan = btn ? btn.querySelector("span") : null;
+    const prevLabel = labelSpan ? labelSpan.textContent : "Rescan ports";
+    pendingPortScan = cleanedIp || "__all__";
+    if (btn) btn.disabled = true;
+    if (labelSpan) labelSpan.textContent = "Rescanning…";
+    setText(
+      "security-devices-checked",
+      cleanedIp ? `Checking ${cleanedIp}…` : "Checking all reachable devices…",
+    );
+    try {
+      const result = await getBridge().rescan_all_ports(cleanedIp || null);
+      if (!result || result.status !== "ok") {
+        throw new Error(result && result.message || "The port rescan could not finish.");
+      }
+      pendingPortScan = null;
+      if (result.scanned_ports && typeof result.scanned_ports === "object") {
+        Object.entries(result.scanned_ports).forEach(([ip, ports]) => {
+          securityResults.set(ip, normalizePorts(ports));
+        });
+      }
+      updateState(result, { preserveMeta: true });
+      const activeInspected = inspectedDevice();
+      if (activeInspected) renderDeviceInspector(activeInspected);
+      const count = number(result.scanned_count) || 0;
+      showHudToast(
+        cleanedIp
+          ? `Ports updated for ${deviceName(cleanedIp)}`
+          : `Ports checked across ${count} active ${pluralize(count, "device")}`,
+      );
+    } catch (error) {
+      pendingPortScan = null;
+      renderSecurity();
+      showActionStatus(error.message || "Port rescan failed", "bad");
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = !Boolean(latestScan);
+        if (labelSpan) labelSpan.textContent = prevLabel || (sharedCopy.buttons && sharedCopy.buttons.rescan_ports) || "Rescan ports";
+      }
+    }
   }
 
   async function startPortScan(ip) {
@@ -3182,12 +3241,16 @@
     const percent = total ? clamp(completed / total * 100, 0, 100) : 0;
     document.getElementById("scan-progress-track").setAttribute("aria-valuenow", String(Math.round(percent)));
     document.getElementById("scan-progress-value").style.width = `${percent}%`;
-    setText("scan-progress-label", `${completed} / ${total} hosts · ${number(progress.active) || 0} responding`);
+    const label = progress.message
+      ? String(progress.message)
+      : `${completed} / ${total} hosts · ${number(progress.active) || 0} responding`;
+    setText("scan-progress-label", label);
   }
 
   function handleScanComplete(payload) {
     setScanRunning(false);
     if (payload.latest_scan) {
+      securityResults.clear();
       updateState(payload, { preserveMeta: true });
     }
     const cancelled = Boolean(payload.cancelled);
@@ -3808,9 +3871,7 @@
       if (event.target.closest("[data-empty-scan]")) startScan();
       if (event.target.closest("[data-empty-security]")) {
         const select = document.getElementById("security-device");
-        if (!select.value && select.options.length > 1) select.selectedIndex = 1;
-        if (!select.value) select.focus();
-        startPortScan(select.value);
+        rescanSecurityPorts(select ? select.value : "");
       }
     });
     document.getElementById("cancel-scan-button").addEventListener("click", cancelScan);
@@ -4009,7 +4070,7 @@
       trendChartObserver.observe(trendChartEl);
     }
     document.getElementById("dashboard-check-button")?.addEventListener("click", () => runTroubleshoot(false));
-    document.getElementById("security-check-button").addEventListener("click", () => startPortScan(document.getElementById("security-device").value));
+    document.getElementById("security-check-button").addEventListener("click", () => rescanSecurityPorts(document.getElementById("security-device").value));
     document.getElementById("security-device").addEventListener("change", renderSecurity);
     document.querySelectorAll("[data-security-filter]").forEach((button) => {
       button.addEventListener("click", () => {

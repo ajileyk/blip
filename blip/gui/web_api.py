@@ -37,6 +37,7 @@ from blip.core.scanner import (
     discover_devices,
     get_local_network_info,
     ping_metrics,
+    scan_all_device_ports,
     scan_ports,
 )
 from blip.core.troubleshooter import (
@@ -730,6 +731,50 @@ class _ApiController:
             if self._is_stale_or_closed(epoch):
                 return
 
+            reachable_devices = [
+                dev
+                for dev in devices
+                if str(dev.get("status") or "").strip().lower() != "unreachable"
+                and (_number(dev.get("packet_loss_pct")) or 0.0) < 100.0
+            ]
+            if not cancel_event.is_set() and reachable_devices:
+                total_active = len(reachable_devices)
+                device_word = "device" if total_active == 1 else "devices"
+                self._emit(
+                    "blip:scan-progress",
+                    {
+                        "phase": "ports",
+                        "completed": 0,
+                        "total": total_active,
+                        "active": total_active,
+                        "message": f"Checking open ports on {total_active} active {device_word}...",
+                    },
+                )
+
+                def port_progress(completed: int, total: int, _ip: str = "") -> None:
+                    if not self._is_stale_or_closed(epoch):
+                        self._emit(
+                            "blip:scan-progress",
+                            {
+                                "phase": "ports",
+                                "completed": completed,
+                                "total": total,
+                                "active": total_active,
+                                "message": (
+                                    f"Checking open ports on {total} active {device_word}... "
+                                    f"({completed}/{total})"
+                                ),
+                            },
+                        )
+
+                scan_all_device_ports(
+                    devices,
+                    cancel_event=cancel_event,
+                    progress_cb=port_progress,
+                )
+            if self._is_stale_or_closed(epoch):
+                return
+
             wan_probe: dict[str, object] | None = None
             if not cancel_event.is_set():
                 try:
@@ -1148,6 +1193,62 @@ class _ApiController:
             logger.warning("Live Watch worker did not stop within the timeout.")
             return {"status": "error", "message": "Live Watch is still stopping."}
         return {"status": "stopped"}
+
+    def rescan_all_ports(self, device_ip: str | None = None) -> dict[str, object]:
+        """Re-scan open TCP ports across all reachable devices (or one filtered device)."""
+        with self._lock:
+            if self._closed:
+                return {"status": "closed"}
+            epoch = self._reset_epoch
+
+        target: str | None = None
+        if isinstance(device_ip, str) and device_ip.strip():
+            try:
+                target = self._resolve_private_target(device_ip)
+            except ValueError as exc:
+                return {"status": "error", "message": str(exc)}
+
+        try:
+            latest = self.database.latest_scan()
+            if not latest or not isinstance(latest.get("devices"), list):
+                return {
+                    "status": "empty",
+                    "message": "Run a network scan first to discover devices.",
+                }
+
+            scan_key = latest.get("scan_id") or latest.get("id")
+            if target is not None:
+                ports = scan_ports(target)
+                scanned_map = {target: sorted(set(ports))}
+            else:
+                scan_targets = [dict(dev) for dev in latest["devices"] if isinstance(dev, dict)]
+                scanned_map = scan_all_device_ports(scan_targets)
+
+            if self._is_stale_or_closed(epoch):
+                return {"status": "closed"}
+
+            self.database.update_scan_device_ports(scanned_map, scan_id=scan_key)
+            state = self._synced_state_snapshot(sync_db_score=True)
+            if not self._is_stale_or_closed(epoch):
+                self._emit(
+                    "blip:ports-rescan-complete",
+                    {
+                        "device_ip": target,
+                        "scanned_ports": scanned_map,
+                        "scanned_count": len(scanned_map),
+                        "state": state,
+                    },
+                )
+            return {
+                "status": "ok",
+                "device_ip": target,
+                "scanned_ports": scanned_map,
+                "scanned_count": len(scanned_map),
+                **state,
+            }
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            logger.exception("Multi-device port rescan failed.")
+            return {"status": "error", "message": str(exc)}
 
     def scan_device_ports(self, ip: str) -> dict[str, object]:
         """Scan common ports on a private IPv4 device in a tracked daemon worker."""
@@ -1638,6 +1739,14 @@ class BlipWebApi:
     def scan_device_ports(self, ip: str) -> dict[str, object]:
         controller = _controller_for(self)
         return controller.scan_device_ports(ip) if controller else {"status": "closed"}
+
+    def rescan_all_ports(self, device_ip: str | None = None) -> dict[str, object]:
+        controller = _controller_for(self)
+        return (
+            controller.rescan_all_ports(device_ip=device_ip)
+            if controller
+            else {"status": "closed"}
+        )
 
     def get_scan_report(self, scan_id: str | int | None = None) -> dict[str, object]:
         controller = _controller_for(self)
